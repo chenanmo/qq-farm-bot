@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useIntervalFn } from '@vueuse/core'
 import { NButton } from 'naive-ui/es/button'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
@@ -19,6 +20,37 @@ const { state, loading } = storeToRefs(useRanchStore())
 const { refresh } = useRanchLoader('overview')
 const { remainingSeconds } = useRanchClock()
 useRanchUnmountReset()
+
+// 牧场巡查倒计时从仪表盘移到这里：概览页是牧场主页，倒计时和牧场状态放在一起。
+const nextRanchCheck = ref('--:--:--')
+let localRanchRemainSec = 0
+function updateRanchCountdown() {
+  if (!isOnline.value) {
+    nextRanchCheck.value = '账号未登录'
+    return
+  }
+  const nextChecks = status.value?.nextChecks || {}
+  const automation = status.value?.automation || {}
+  const ranchEnabled = nextChecks.ranchEnabled ?? Object.entries(automation).some(([key, enabled]) => key.startsWith('ranch_') && enabled === true)
+  if (!ranchEnabled) {
+    nextRanchCheck.value = '未开启此功能'
+  }
+  else if (nextChecks.ranchRemainSec == null && nextChecks.ranchDoneToday) {
+    nextRanchCheck.value = '暂无待巡查任务'
+  }
+  else if (localRanchRemainSec > 0) {
+    nextRanchCheck.value = formatDuration(localRanchRemainSec)
+    localRanchRemainSec--
+  }
+  else {
+    nextRanchCheck.value = '巡查中...'
+  }
+}
+watch(() => status.value?.nextChecks, (nextChecks) => {
+  localRanchRemainSec = nextChecks?.ranchRemainSec ?? 0
+  updateRanchCountdown()
+}, { immediate: true })
+useIntervalFn(updateRanchCountdown, 1000)
 
 const facilities = computed<any[]>(() => sortFacilities(state.value?.facilities || []))
 const pens = computed(() => facilities.value.filter(f => f.ranch))
@@ -126,6 +158,7 @@ function facilityMeter(f: any) {
                 <div class="ov-presence">
                   <span class="ov-presence__state" :class="isOnline ? 'is-online' : 'is-offline'">{{ isOnline ? '在线' : '离线' }}</span>
                   <span class="ov-presence__item"><span class="i-carbon-pet-image-o" />饲养 {{ animals.length }} / {{ capacity }}</span>
+                  <span class="ov-presence__item"><span class="i-carbon-timer" />下次巡查 {{ nextRanchCheck }}</span>
                   <span v-if="platformLabel" class="ov-presence__item">{{ platformLabel }}</span>
                 </div>
               </div>

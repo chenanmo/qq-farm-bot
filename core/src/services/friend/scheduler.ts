@@ -292,7 +292,6 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
 
     const helpEnabled: boolean = !!isAutomationOn('friend_help');
     const stealEnabled: boolean = !!isAutomationOn('friend_steal');
-    const badEnabled: boolean = !!isAutomationOn('friend_bad');
 
     const onlyHelp: boolean = options.onlyHelp || false;
     const onlySteal: boolean = options.onlySteal || false;
@@ -301,7 +300,8 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
 
     const effectiveHelpEnabled: boolean = onlyHelp ? true : (onlySteal || onlyBad ? false : helpEnabled);
     const effectiveStealEnabled: boolean = onlySteal ? true : (onlyHelp || onlyBad ? false : stealEnabled);
-    const effectiveBadEnabled: boolean = onlyBad ? true : (onlyHelp || onlySteal ? false : badEnabled);
+    // 自动捣乱已经独立到 00:30–01:30 的凌晨调度，普通好友巡查不再顺手放草/放虫。
+    const effectiveBadEnabled: boolean = onlyBad;
 
     const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled;
     if (isCheckingFriends || !state.gid || !hasAnyFriendOp) return false;
@@ -356,9 +356,9 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             helpAllowedForAll,
             protectDogBypassEnabled,
             getDogState: getFriendDogState,
-            badBudget: getRemainingBadOperationTimes(),
-            maxBadOnlyVisits: MAX_BAD_ONLY_VISITS_PER_ROUND,
-            badTargetGids: new Set(getFriendBadTargets(accountId)),
+            badBudget: effectiveBadEnabled ? getRemainingBadOperationTimes() : 0,
+            maxBadOnlyVisits: effectiveBadEnabled ? MAX_BAD_ONLY_VISITS_PER_ROUND : 0,
+            badTargetGids: effectiveBadEnabled ? new Set(getFriendBadTargets(accountId)) : new Set(),
         });
 
         const totalActions: any = { steal: 0, farming: 0, putBug: 0, putWeed: 0 };

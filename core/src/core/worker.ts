@@ -120,7 +120,6 @@ let friendTaskRunning: boolean = false;
 let nextFriendRunAt: number = 0;
 let nextHelpRunAt: number = 0;
 let nextStealRunAt: number = 0;
-let nextBadRunAt: number = 0;
 // 网关卡住时各定时任务的退避时长（毫秒），0 表示按正常间隔跑
 const businessBackoffMs: Record<string, number> = { farm: 0, friend: 0, ranch: 0 };
 let lastStatusHash: string = '';
@@ -295,8 +294,7 @@ function resetUnifiedSchedule(): void {
     nextFarmRunAt = now + farmMs;
     nextHelpRunAt = auto.friend && auto.friend_help ? now + randomIntervalMs(workerConfig.friendHelpIntervalMin || friendMs, workerConfig.friendHelpIntervalMax || friendMs) : Number.POSITIVE_INFINITY;
     nextStealRunAt = auto.friend && auto.friend_steal ? now + randomIntervalMs(workerConfig.friendStealIntervalMin || friendMs, workerConfig.friendStealIntervalMax || friendMs) : Number.POSITIVE_INFINITY;
-    nextBadRunAt = auto.friend && auto.friend_bad ? now + friendMs : Number.POSITIVE_INFINITY;
-    nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt, nextBadRunAt);
+    nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt);
     if (!Number.isFinite(nextFriendRunAt)) initialFriendCheckDone = true;
     businessBackoffMs.farm = 0;
     businessBackoffMs.friend = 0;
@@ -392,7 +390,6 @@ async function runFriendTick(auto: any): Promise<void> {
     if (!auto.friend) {
         nextHelpRunAt = Number.POSITIVE_INFINITY;
         nextStealRunAt = Number.POSITIVE_INFINITY;
-        nextBadRunAt = Number.POSITIVE_INFINITY;
         nextFriendRunAt = Number.POSITIVE_INFINITY;
         initialFriendCheckDone = true;
         return;
@@ -403,8 +400,7 @@ async function runFriendTick(auto: any): Promise<void> {
         const retryAt = Date.now() + friendDeferMs;
         if (auto.friend_help) nextHelpRunAt = Math.max(nextHelpRunAt, retryAt);
         if (auto.friend_steal) nextStealRunAt = Math.max(nextStealRunAt, retryAt);
-        if (auto.friend_bad) nextBadRunAt = Math.max(nextBadRunAt, retryAt);
-        nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt, nextBadRunAt);
+        nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt);
         return;
     }
 
@@ -421,16 +417,12 @@ async function runFriendTick(auto: any): Promise<void> {
                 nextStealRunAt = now + stealMs;
                 if (auto.friend_steal) await checkFriends({ onlySteal: true });
             }
-            if (auto.friend_bad && now >= nextBadRunAt) {
-                nextBadRunAt = now + friendMs;
-                if (auto.friend_bad) await checkFriends({ onlyBad: true });
-            }
         });
     } catch (e: any) {
         log('系统', `好友统一任务执行失败: ${e.message}`, { module: 'system', event: '好友统一任务', result: 'error' });
     } finally {
         if (generation === runtimeGeneration) {
-            nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt, nextBadRunAt);
+            nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt);
             friendTaskRunning = false;
             initialFriendCheckDone = true;
             scheduleUnifiedNextTick();
@@ -443,7 +435,7 @@ async function runUnifiedTick(): Promise<void> {
     const generation = runtimeGeneration;
     const now = Date.now();
     const dueFarm = now >= nextFarmRunAt;
-    const dueFriend = now >= Math.min(nextHelpRunAt || nextFriendRunAt, nextStealRunAt || nextFriendRunAt, nextBadRunAt || nextFriendRunAt);
+    const dueFriend = now >= Math.min(nextHelpRunAt || nextFriendRunAt, nextStealRunAt || nextFriendRunAt);
     if (!dueFarm && !dueFriend && now < ranchNextRunAt()) return;
 
     const auto = getAutomation();
@@ -466,7 +458,6 @@ function scheduleUnifiedNextTick(): void {
         farmTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextFarmRunAt) || (now + 1000)),
         friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextHelpRunAt) || (now + 1000)),
         friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextStealRunAt) || (now + 1000)),
-        friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextBadRunAt) || (now + 1000)),
         ranchNextRunAt(),
     );
     if (!Number.isFinite(nextAt)) return;
@@ -552,6 +543,37 @@ function startBusinessLoops(): void {
     startDailyRoutineTimer(false);
     startMysteryShopTimer();
     startPetDogSwitchTimer();
+    startBadNightScheduler();
+}
+
+/**
+ * 凌晨捣乱：00:30–07:30 独立调度，与好友巡查分开。
+ * 每轮结束由模块返回下一轮等待时间；额度用完或窗口结束后直接排到明天 00:30。
+ */
+function scheduleBadNightRound(delayMs: number): void {
+    workerScheduler.clear('friend_bad_night_round');
+    if (!loginReady || !getAutomation().friend_bad) return;
+    workerScheduler.setTimeoutTask('friend_bad_night_round', Math.max(1000, delayMs), async () => {
+        if (!loginReady || !getAutomation().friend_bad) return;
+        let nextDelay = 60_000;
+        try {
+            const badNight = require('../services/friend/bad-night');
+            const result = await badNight.runBadNightRound();
+            nextDelay = result?.done ? badNight.badNightSchedulerDelayMs(true) : (result?.retryIn || 60_000);
+        } catch (e: any) {
+            logWarn('好友', `凌晨捣乱调度失败：${e?.message || e}`, {
+                module: 'friend', event: '凌晨捣乱', result: 'error',
+            });
+        }
+        if (loginReady) scheduleBadNightRound(nextDelay);
+    });
+}
+
+function startBadNightScheduler(): void {
+    workerScheduler.clear('friend_bad_night_round');
+    if (!loginReady || !getAutomation().friend_bad) return;
+    const badNight = require('../services/friend/bad-night');
+    scheduleBadNightRound(badNight.badNightSchedulerDelayMs());
 }
 
 function runPetDogSwitchTick(): Promise<void> {
@@ -676,6 +698,9 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
             startMysteryShopTimer();
             if (!!prevAuto?.pet_guard_dog_auto_switch !== !!nextAuto?.pet_guard_dog_auto_switch) {
                 startPetDogSwitchTimer();
+            }
+            if (!!prevAuto?.friend_bad !== !!nextAuto?.friend_bad) {
+                startBadNightScheduler();
             }
         }
     }
@@ -1512,7 +1537,8 @@ function syncStatus(force: boolean = false): void {
     const farmRemainSec = Math.max(0, Math.ceil((Number(nextFarmRunAt || 0) - nowMs) / 1000));
     const helpRemainSec = Math.max(0, Math.ceil((Number(nextHelpRunAt || 0) - nowMs) / 1000));
     const stealRemainSec = Math.max(0, Math.ceil((Number(nextStealRunAt || 0) - nowMs) / 1000));
-    const badRemainSec = Math.max(0, Math.ceil((Number(nextBadRunAt || 0) - nowMs) / 1000));
+    const badNight = require('../services/friend/bad-night').getBadNightState();
+    const badRemainSec = badNight.enabled ? Math.max(0, Math.ceil(Number(badNight.nextRunInMs || 0) / 1000)) : 0;
     const ranchState = ranchAutomation.getRoutineState();
     const ranchEnabled = Object.entries(auto).some(([key, value]) => key.startsWith('ranch_') && typeof value === 'boolean' && value);
     const ranchNextAt = Number(ranchState.nextCheckAt);
@@ -1527,16 +1553,19 @@ function syncStatus(force: boolean = false): void {
         badRemainSec,
         helpEnabled: !!auto.friend && !!auto.friend_help,
         stealEnabled: !!auto.friend && !!auto.friend_steal,
-        badEnabled: !!auto.friend && !!auto.friend_bad,
+        badEnabled: !!auto.friend_bad,
+        badDoneToday: !!badNight.doneToday,
+        badDoneReason: badNight.doneReason || '',
+        badRunning: !!badNight.running,
         ranchEnabled,
         ranchDoneToday: !!ranchState.doneToday,
         ranchRemainSec: ranchEnabled && Number.isFinite(ranchNextAt) ? Math.max(0, Math.ceil((ranchNextAt - nowMs) / 1000)) : null,
-        friendRemainSec: Math.min(helpRemainSec, stealRemainSec, badRemainSec),
+        friendRemainSec: Math.min(helpRemainSec, stealRemainSec),
         farmQuiet,
         friendQuiet,
         helpQuiet: friendQuiet,
         stealQuiet: friendQuiet,
-        badQuiet: friendQuiet,
+        badQuiet: false,
     };
 
     fullStats.automation = auto;

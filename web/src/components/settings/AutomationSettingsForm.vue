@@ -370,15 +370,19 @@ const ranchFeedStages = [
                 <BaseSwitch v-model="settings.automation.friend_help" class="automation-setting-item" label="自动帮忙" />
               </div>
               <div class="automation-setting-item">
-                <BaseSwitch v-model="settings.automation.friend_bad" class="automation-setting-item" label="自动捣乱" />
-              </div>
-              <div class="automation-setting-item">
                 <BaseSwitch v-model="settings.automation.friend_help_exp_limit" class="automation-setting-item" label="经验满不帮忙" />
               </div>
               <div class="automation-setting-item">
                 <BaseSwitch v-model="settings.automation.friend_help_protect_dog_ignore_exp_limit" class="automation-setting-item" label="护主犬经验满仍帮忙" />
               </div>
             </div>
+          </div>
+
+          <div class="mt-3 rounded-lg bg-rose-50 p-3 dark:bg-rose-900/20">
+            <BaseSwitch v-model="settings.automation.friend_bad" class="automation-setting-item" label="凌晨自动捣乱（00:30–07:30）" />
+            <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+              独立于好友巡查执行：先确认对方当前是否上场护主犬；只有有护主犬的好友才继续，按需务农后放草/放虫，没有护主犬的直接跳过。有进展时每 1 分钟复查，无事可做自动拉长间隔；额度用完即停，到 07:30 窗口结束也会停止，次日 00:30 恢复。指定好友 GID 以策略页配置为准。
+            </p>
           </div>
 
           <div class="mt-3 rounded-lg bg-blue-50 p-3 space-y-3 dark:bg-blue-900/20">

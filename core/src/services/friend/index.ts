@@ -3,16 +3,22 @@
  */
 
 export {
+    badNightSchedulerDelayMs,
+    getBadNightState,
+    runBadNightRound,
+} from './bad-night';
+
+export {
     removeKnownFriendGid,
     syncKnownFriendGidsFromFriends,
     syncKnownFriendGidsFromRecentVisitors,
 } from './gid-manager';
 
 export {
-    getFriendDogState,
-    getFriendPetCacheStats,
-    getFriendPetCacheEntries,
     clearFriendPetCache,
+    getFriendDogState,
+    getFriendPetCacheEntries,
+    getFriendPetCacheStats,
 } from './pet-cache';
 
 export {

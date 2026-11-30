@@ -263,20 +263,22 @@ export async function putPlantItems(friendGid: number, landIds: number[], Reques
     return result.ok;
 }
 
-export async function putPlantItemsDetailed(friendGid: number, landIds: number[], RequestType: any, ReplyType: any, method: string, propagateErrors: boolean = false): Promise<{ ok: number; failed: any[]; limitReached?: boolean }> {
+export async function putPlantItemsDetailed(friendGid: number, landIds: number[], RequestType: any, ReplyType: any, method: string, propagateErrors: boolean = false): Promise<{ ok: number; failed: any[]; limitReached?: boolean; okLandIds: number[] }> {
     const ids: number[] = [...new Set<number>((Array.isArray(landIds) ? landIds : [])
         .map((id: any) => toNum(id))
         .filter((id: number) => id > 0))];
-    if (ids.length === 0) return { ok: 0, failed: [] };
+    if (ids.length === 0) return { ok: 0, failed: [], okLandIds: [] };
     if (schedulerRef().isBadOperationLimitReached()) {
         return {
             ok: 0,
             limitReached: true,
+            okLandIds: [],
             failed: ids.map((id: number) => ({ landId: id, reason: '今日放虫/放草次数已达上限' })),
         };
     }
 
     let ok: number = 0;
+    const okLandIds: number[] = [];
     const failed: any[] = [];
     for (let index: number = 0; index < ids.length; index++) {
         const landId: number = ids[index];
@@ -299,7 +301,10 @@ export async function putPlantItemsDetailed(friendGid: number, landIds: number[]
             schedulerRef().updateOperationLimits(reply.operation_limits);
             const confirmed: boolean = (Array.isArray(reply.land) ? reply.land : [])
                 .some((land: any) => toNum(land && land.id) === landId);
-            if (confirmed) ok++;
+            if (confirmed) {
+                ok++;
+                okLandIds.push(landId);
+            }
             else failed.push({ landId, reason: '土地状态未更新，请稍后重试' });
         } catch (e: any) {
             const limitReached: boolean = e instanceof GatewayError && e.code === 1001046;
@@ -318,7 +323,7 @@ export async function putPlantItemsDetailed(friendGid: number, landIds: number[]
     }
 
     const limitReached: boolean = schedulerRef().isBadOperationLimitReached();
-    return { ok, failed, ...(limitReached ? { limitReached: true } : {}) };
+    return { ok, failed, okLandIds, ...(limitReached ? { limitReached: true } : {}) };
 }
 
 export async function putInsects(friendGid: number, landIds: number[], propagateErrors: boolean = false): Promise<number> {

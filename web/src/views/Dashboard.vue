@@ -89,17 +89,16 @@ const nextFarmCheck = ref('--:--:--')
 const nextHelpCheck = ref('--:--:--')
 const nextStealCheck = ref('--:--:--')
 const nextBadCheck = ref('--:--:--')
-const nextRanchCheck = ref('--:--:--')
 const localUptime = ref(0)
 let localNextFarmRemainSec = 0
 let localNextHelpRemainSec = 0
 let localNextStealRemainSec = 0
 let localNextBadRemainSec = 0
-let localNextRanchRemainSec = 0
 let farmQuiet = false
 let helpQuiet = false
 let stealQuiet = false
-let badQuiet = false
+let badDoneToday = false
+let badRunning = false
 
 function updateCountdowns() {
   // Update uptime
@@ -108,7 +107,6 @@ function updateCountdowns() {
     nextHelpCheck.value = '账号未登录'
     nextStealCheck.value = '账号未登录'
     nextBadCheck.value = '账号未登录'
-    nextRanchCheck.value = '账号未登录'
   }
   else {
     localUptime.value++
@@ -139,15 +137,23 @@ function updateCountdowns() {
     const automation = status.value?.automation || {}
     updateFriendCountdown(nextChecks.helpEnabled ?? (!!automation.friend && !!automation.friend_help), helpQuiet, localNextHelpRemainSec, value => nextHelpCheck.value = value, value => localNextHelpRemainSec = value)
     updateFriendCountdown(nextChecks.stealEnabled ?? (!!automation.friend && !!automation.friend_steal), stealQuiet, localNextStealRemainSec, value => nextStealCheck.value = value, value => localNextStealRemainSec = value)
-    updateFriendCountdown(nextChecks.badEnabled ?? (!!automation.friend && !!automation.friend_bad), badQuiet, localNextBadRemainSec, value => nextBadCheck.value = value, value => localNextBadRemainSec = value)
-    const ranchEnabled = nextChecks.ranchEnabled ?? Object.entries(automation).some(([key, enabled]) => key.startsWith('ranch_') && enabled === true)
-    if (!ranchEnabled) nextRanchCheck.value = '未开启此功能'
-    else if (nextChecks.ranchRemainSec == null && nextChecks.ranchDoneToday) nextRanchCheck.value = '暂无待巡查任务'
-    else if (localNextRanchRemainSec > 0) {
-      nextRanchCheck.value = formatDuration(localNextRanchRemainSec)
-      localNextRanchRemainSec--
+    const badEnabled = nextChecks.badEnabled ?? !!automation.friend_bad
+    if (!badEnabled) {
+      nextBadCheck.value = '未开启此功能'
     }
-    else nextRanchCheck.value = '巡查中...'
+    else if (badRunning) {
+      nextBadCheck.value = '捣乱中...'
+    }
+    else if (badDoneToday) {
+      nextBadCheck.value = '今日已结束'
+    }
+    else if (localNextBadRemainSec > 0) {
+      localNextBadRemainSec--
+      nextBadCheck.value = formatDuration(localNextBadRemainSec)
+    }
+    else {
+      nextBadCheck.value = '等待中...'
+    }
   }
 }
 
@@ -159,12 +165,12 @@ watch(() => status.value?.nextChecks, (nextChecks) => {
     localNextFarmRemainSec = nextChecks.farmRemainSec || 0
     localNextHelpRemainSec = nextChecks.helpRemainSec ?? nextChecks.friendRemainSec ?? 0
     localNextStealRemainSec = nextChecks.stealRemainSec ?? nextChecks.friendRemainSec ?? 0
-    localNextBadRemainSec = nextChecks.badRemainSec ?? nextChecks.friendRemainSec ?? 0
-    localNextRanchRemainSec = nextChecks.ranchRemainSec ?? 0
+    localNextBadRemainSec = nextChecks.badRemainSec ?? 0
     farmQuiet = !!nextChecks.farmQuiet
     helpQuiet = nextChecks.helpQuiet ?? nextChecks.friendQuiet ?? false
     stealQuiet = nextChecks.stealQuiet ?? nextChecks.friendQuiet ?? false
-    badQuiet = nextChecks.badQuiet ?? nextChecks.friendQuiet ?? false
+    badDoneToday = !!nextChecks.badDoneToday
+    badRunning = !!nextChecks.badRunning
     updateCountdowns() // Update immediately
   }
 }, { immediate: true })
@@ -481,19 +487,10 @@ useIntervalFn(updateCountdowns, 1000)
             <div class="flex items-center justify-between">
               <div class="flex items-center gap-2 text-gray-700 dark:text-gray-300">
                 <span class="i-carbon-warning-alt text-lg text-rose-500" />
-                <span>好友捣乱</span>
+                <span>凌晨捣乱</span>
               </div>
               <div class="text-lg tabular-nums font-bold">
                 {{ nextBadCheck }}
-              </div>
-            </div>
-            <div class="flex items-center justify-between">
-              <div class="flex items-center gap-2 text-gray-700 dark:text-gray-300">
-                <span class="i-carbon-cow text-lg text-amber-600" />
-                <span>牧场</span>
-              </div>
-              <div class="text-lg tabular-nums font-bold">
-                {{ nextRanchCheck }}
               </div>
             </div>
           </div>
