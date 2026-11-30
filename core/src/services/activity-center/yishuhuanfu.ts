@@ -5,7 +5,7 @@ export {};
  *
  * 协议来自两轮实机抓包：活动组 2026111707，主模块 2026111708（type=26）承载
  * 状态槽 field 130 与全部命令。命令走 ActivityService.Operate 的 cmd 字段，
- * 参数与回包挂在 190+cmd 号槽位：
+ * 参数与回包挂在 100+cmd 号槽位：
  *   cmd 91 领每日红薯种子（回包 191：item_id=20307 / count=28）
  *   cmd 92 查指定铺子行情（参数 192.shop_gid；回包 192：价格 / 额度 / 铺主）
  *   cmd 93 卖蜜薯（参数 193：shop_gid + count；回包 193：数量 / 单价 / 总额 / 额度 / 余额）
@@ -76,13 +76,20 @@ const FRIEND_SCAN_CONCURRENCY = 4;
 const FRIEND_SCAN_BATCH_GAP_MS = 350;
 
 /**
- * 分享标识失效的业务码：1034184「分享链接已失效，请重新联系店主分享」。
- * 铺主重新分享一次后，之前那条链接立刻作废。遇到这个码直接删存档并给出可读原因，
- * 避免继续拿死链打网关。
+ * 风控拒绝码：1034184。文案是「分享链接已失效，请重新联系店主分享」，但别被它骗了。
+ *
+ * 2026-11-28 晚实测确认：当天拿到的 share_key 一整天都不会失效，同一条链接换个账号
+ * 照样能查价能卖。这个码是**发起查询的账号自己**被服务端限了（连查十几家、请求太密
+ * 之类），服务端用「链接失效」当说辞把请求挡回来。
+ *
+ * 所以处理原则只有一条：只影响当前账号这一轮，绝不碰共享存档。
  */
-const SHARE_KEY_EXPIRED_CODES = new Set(['1034184']);
-/** 一轮比价里连续撞到这么多条失效就中止剩余扫描，避免放大请求量。 */
-const SHARE_KEY_EXPIRED_ABORT = 3;
+const SHOP_LOOKUP_BLOCKED_CODES = new Set(['1034184']);
+/**
+ * 一轮比价里连续撞到这么多条风控拒绝就中止本账号的剩余扫描。
+ * 成片出现说明这个号已经被限了，继续打完只会加重风控、还拿不到价。
+ */
+const SHOP_LOOKUP_BLOCKED_ABORT = 3;
 
 /**
  * 兑换目录（cmd 97）只下发序号与价格，商品由客户端静态配置按序号映射。
@@ -165,7 +172,7 @@ function createYishuHuanfuActivityService(deps: any) {
     // 因此每日动作按服务器日期在本地记账，服务端报错时再回滚。
     let seedClaimedDateKey = '';
     let sharedDateKey = '';
-    let friendScanCache: { at: number; data: any } | null = null;
+    let friendScanCache: { accountId: string; dateKey: string; at: number; data: any } | null = null;
     // 候选池超过单轮上限时的轮换游标。
     let friendScanRotation = 0;
     // 背包读取失败时保留原因，随快照一起下发，前端可以显示“余额未知”的具体理由。
@@ -242,42 +249,31 @@ function createYishuHuanfuActivityService(deps: any) {
     }
 
     /**
-     * 这条错误是不是「分享链接已失效」。
+     * 这条错误是不是服务端拿「分享链接已失效」当说辞的风控拒绝（1034184）。
      * 网关错误可能只剩 error.code、errorMessage 或拼好的 message，三处都判。
      */
-    function isShareKeyExpiredError(error: any): boolean {
+    function isLookupBlockedError(error: any): boolean {
         if (!error) return false;
         const code = String(error?.code ?? '').trim();
-        if (code && SHARE_KEY_EXPIRED_CODES.has(code)) return true;
+        if (code && SHOP_LOOKUP_BLOCKED_CODES.has(code)) return true;
         const text = String(error?.errorMessage || error?.message || '');
         const inText = (text.match(/\bcode=(\d+)\b/) || [])[1];
-        if (inText && SHARE_KEY_EXPIRED_CODES.has(inText)) return true;
+        if (inText && SHOP_LOOKUP_BLOCKED_CODES.has(inText)) return true;
         return /分享链接已失效|重新联系店主分享/.test(text);
     }
 
     /**
-     * 把一条已失效的标识从存档里删掉（面板账号下次分享会重新落盘）。
-     * 返回是否真的删掉了文件，用来区分「确实是死链」和「本来就没存档」。
+     * 风控拒绝时的统一文案。
+     *
+     * 这里刻意不改存档：1034184 是「这个账号被限了」，不是对方标识真的坏了。
+     * 一边声明对方重新分享、一边把标识删掉，会让其它账号当天也用不了这家铺子。
      */
-    function dropExpiredShareKey(targetGid: string): boolean {
-        if (!targetGid) return false;
-        let removed = false;
-        try {
-            removed = !!shareKeyStore()?.removeYishuShareKey?.(targetGid);
-        } catch {
-            removed = false;
-        }
-        if (removed) friendScanCache = null;
-        return removed;
-    }
-
-    /** 统一给「链接失效」这个新错误码的文案，界面直接拿去提示。 */
-    function expiredShareKeyError(targetGid: string, removed: boolean, action: string) {
+    function lookupBlockedError(targetGid: string, action: string) {
         return businessError(
-            'YSHF_SHARE_KEY_EXPIRED',
-            `${targetGid} 的分享链接已失效（对方多半重新分享过一次，旧链接会被作废）。`
-            + `${removed ? '已把这条标识移出比价列表。' : ''}`
-            + `${action}让对方重新分享一次铺子，或重新贴一次他刚发的那条链接。`,
+            'YSHF_SHOP_LOOKUP_BLOCKED',
+            `${action}服务端回了「分享链接已失效」——当天链接不会失效，这通常是本账号被限了`
+            + `（短时间内查太多家最容易触发）。${targetGid} 的标识已保留，换个账号查/卖就行，`
+            + '或者过十几分钟再试。',
         );
     }
 
@@ -519,9 +515,10 @@ function createYishuHuanfuActivityService(deps: any) {
      * 现在只有 refreshBalances 一个通道打网关（互斥，同一时刻只有一个在途），结果写进内存；
      * 快照只同步读内存。并发快照读的是同一份状态，不可能一个成功一个失败把数字打回去。
      */
-    async function refreshBalances(options: { retries?: number } = {}): Promise<Map<string, string> | null> {
+    async function refreshBalances(options: { retries?: number; staleMaxMs?: number } = {}): Promise<Map<string, string> | null> {
         if (balanceRefreshingPromise) return balanceRefreshingPromise;
         const retryDelays = options.retries === 0 ? [] : [250, 700];
+        const staleMaxMs = options.staleMaxMs ?? BALANCE_STALE_MAX_MS;
         const task = (async () => {
             for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
                 try {
@@ -542,8 +539,8 @@ function createYishuHuanfuActivityService(deps: any) {
                 }
             }
             logBalanceFailure();
-            if (freshFallback()) {
-                // 失败但手里有 10 分钟内的成功值：继续用它，只标 stale。
+            if (freshFallback(staleMaxMs)) {
+                // 失败但手里还有可用成功值：继续用它，只标 stale。
                 balanceStale = true;
                 return (lastGoodBalances as { data: Map<string, string> }).data;
             }
@@ -572,14 +569,14 @@ function createYishuHuanfuActivityService(deps: any) {
         }
     }
 
-    /** 最近一次成功值是否还能用。 */
-    function freshFallback(): boolean {
-        return !!lastGoodBalances && Date.now() - lastGoodBalances.at <= BALANCE_STALE_MAX_MS;
+    /** 最近一次成功值是否还能用（窗口可由调用方放宽，自动任务用 1 小时）。 */
+    function freshFallback(maxMs: number = BALANCE_STALE_MAX_MS): boolean {
+        return !!lastGoodBalances && Date.now() - lastGoodBalances.at <= maxMs;
     }
 
     /** 快照专用：同步返回内存里的余额，绝不 await 网关。 */
-    function currentBalances(): Map<string, string> | null {
-        if (freshFallback()) {
+    function currentBalances(maxMs: number = BALANCE_STALE_MAX_MS): Map<string, string> | null {
+        if (freshFallback(maxMs)) {
             // 值还在手就先给出去；超过 10 秒顺手在后台补一次，不阻塞本次快照。
             if (Date.now() - (lastGoodBalances as { at: number }).at > BALANCE_CACHE_TTL_MS) void refreshBalances();
             return (lastGoodBalances as { data: Map<string, string> }).data;
@@ -594,13 +591,19 @@ function createYishuHuanfuActivityService(deps: any) {
         void refreshBalances();
     }
 
-    async function getCurrentYishuHuanfuActivity(options: { freshBalances?: boolean } = {}) {
+    async function getCurrentYishuHuanfuActivity(options: {
+        freshBalances?: boolean;
+        balanceRetries?: number;
+        balanceStaleMaxMs?: number;
+    } = {}) {
         const groupReply = await queryYshfGroupReply();
         // 写操作后、以及进程里还没有任何成功值时，同步单次读一次（不重试）。
         // 其余情况只读内存，快照不会被 Bag 拖住，也不会出现并发快照互相覆盖。
-        const balances = options.freshBalances || !freshFallback()
-            ? await refreshBalances({ retries: 0 })
-            : currentBalances();
+        // 自动任务需要更硬的读数：给重试次数和更宽松的 stale 窗口。
+        const staleMaxMs = options.balanceStaleMaxMs ?? BALANCE_STALE_MAX_MS;
+        const balances = options.freshBalances || !freshFallback(staleMaxMs)
+            ? await refreshBalances({ retries: options.balanceRetries ?? 0, staleMaxMs })
+            : currentBalances(staleMaxMs);
         // 目录查询是独立命令，快照里不拉，避免每次刷新快照都多发一条网关请求；
         // 前端进入活动页时单独调用 queryYishuHuanfuCatalog。
         return yshfDto(groupReply, balances, null);
@@ -673,10 +676,9 @@ function createYishuHuanfuActivityService(deps: any) {
                 params,
             });
         } catch (error: any) {
-            // 1034184：对方重新分享过，存档里这条链接已经作废。
-            if (!sameAccount && isShareKeyExpiredError(error)) {
-                const removed = dropExpiredShareKey(targetGid);
-                throw expiredShareKeyError(targetGid, removed, '查价被拒，');
+            // 1034184 是「本账号被限」，不是死链：标识留着，别的账号还能用。
+            if (!sameAccount && isLookupBlockedError(error)) {
+                throw lookupBlockedError(targetGid, '查价时');
             }
             throw error;
         }
@@ -752,7 +754,7 @@ function createYishuHuanfuActivityService(deps: any) {
      *   本账号自己（不需要标识）+ 分享标识存档里当天有效的 gid。
      * 面板里每个账号每天分享一次，标识会自动落盘到 core/data/yishu_share_keys。
      *
-     * 单个铺子查失败不中断整轮扫描；失效链接会从存档里清掉并单独提示。
+     * 单个铺子查失败不中断整轮扫描；被 1034184 挡回来的只影响本账号这一轮，存档不动。
      */
     async function scanYishuHuanfuFriendShops(options: any = {}) {
         const limitRaw = Number(options?.limit);
@@ -761,7 +763,15 @@ function createYishuHuanfuActivityService(deps: any) {
             : FRIEND_SCAN_DEFAULT_LIMIT;
         const force = options?.force === true;
         const now = Date.now();
-        if (!force && friendScanCache && now - friendScanCache.at < FRIEND_SCAN_TTL_MS) {
+        const own = ownGid();
+        const dateKey = getSystemDateKey();
+        // 比价缓存按账户来：1034184 是「发起查询的号被限」，同一个号扫出的结果
+        // 只对它自己成立，绝不能喂给别的账号。换号或跨天，缓存一律作废。
+        if (!force
+            && friendScanCache
+            && friendScanCache.accountId === own
+            && friendScanCache.dateKey === dateKey
+            && now - friendScanCache.at < FRIEND_SCAN_TTL_MS) {
             return { ...friendScanCache.data, cached: true };
         }
 
@@ -769,8 +779,6 @@ function createYishuHuanfuActivityService(deps: any) {
         if (!snapshot.active) {
             throw businessError('YSHF_INACTIVE', '以薯换福活动未在活动期内');
         }
-        const own = ownGid();
-        const dateKey = getSystemDateKey();
 
         // 一次读出所有账号落盘的分享标识：按 gid 查表，别让每家铺子都读一次盘。
         // 这份表本身就是「今天能查价、且能卖进去的铺子」清单。
@@ -825,15 +833,16 @@ function createYishuHuanfuActivityService(deps: any) {
         const slice = takeScanWindow(targets, limit, !!own);
 
         const shops: any[] = [];
-        // 本轮撞到「分享链接已失效」的铺子。它们的存档已经被删掉，
-        // 界面要单独提示「让对方重新分享」，而不是混进 failed 里当成网络错误。
-        const expiredShops: Array<{ gid: string; name: string }> = [];
+        // 本轮被服务端用「分享链接已失效」挡回来的铺子（1034184 = 本账号被限）。
+        // 存档一条都不动：这些铺子换个账号照样能查能卖，界面单独提示。
+        const blockedShops: Array<{ gid: string; name: string }> = [];
         let failed = 0;
         let attempted = 0;
         let failureMessage = '';
         for (let start = 0; start < slice.length; start += FRIEND_SCAN_CONCURRENCY) {
-            // 失效成片出现就停手：继续打完只会放大请求量，剩下的留给下一轮。
-            if (expiredShops.length >= SHARE_KEY_EXPIRED_ABORT) break;
+            // 连续被拒就停手：说明这个号已经被限了，继续打完只会加重风控、还拿不到价。
+            // 停的只是本账号这一轮，存档和其它账号完全不受影响。
+            if (blockedShops.length >= SHOP_LOOKUP_BLOCKED_ABORT) break;
             // 批次之间喘口气，避免一轮十几家连着打看起来像脚本。
             if (start > 0) await new Promise(resolve => setTimeout(resolve, FRIEND_SCAN_BATCH_GAP_MS));
             const batch = slice.slice(start, start + FRIEND_SCAN_CONCURRENCY);
@@ -843,8 +852,8 @@ function createYishuHuanfuActivityService(deps: any) {
                 const entry = batch[index];
                 if (result.status === 'rejected') {
                     const reason: any = result.reason;
-                    if (reason?.code === 'YSHF_SHARE_KEY_EXPIRED') {
-                        expiredShops.push({ gid: entry.gid, name: entry.name || '' });
+                    if (reason?.code === 'YSHF_SHOP_LOOKUP_BLOCKED') {
+                        blockedShops.push({ gid: entry.gid, name: entry.name || '' });
                         if (!failureMessage) failureMessage = reason.message;
                         return;
                     }
@@ -888,9 +897,10 @@ function createYishuHuanfuActivityService(deps: any) {
             ownShop: shops.find(entry => entry.own) || null,
             scanned: attempted,
             failed,
-            // 分享链接已失效的铺子：存档已删，需要对方重新分享一次才能回到比价池。
-            expiredShops,
-            expiredKeyCount: expiredShops.length,
+            // 本轮被 1034184 挡回来的铺子。存档一个字都没动：这些铺子换个账号
+            // 照样能查能卖，纯粹是本账号这一轮被限。界面按「本账号受限」提示。
+            blockedShops,
+            blockedKeyCount: blockedShops.length,
             // 存档里存在但日期对不上的标识数：这些账号今天还没重新分享，重分享后自动回到比价池。
             staleKeyCount,
             // 候选池 = 本账号 + 有当天分享标识、能查能卖的账号。
@@ -900,17 +910,16 @@ function createYishuHuanfuActivityService(deps: any) {
             // 候选池超过本轮上限时按轮换窗口扫，这里告诉界面还有多少没轮到。
             pendingCount: Math.max(0, targets.length - (own ? 1 : 0) - slice.filter(entry => !entry.own).length),
             limit,
-            friendListError: '',
             message: shops.length === 0
-                ? (expiredShops.length
-                    ? `${expiredShops.length} 家铺子的分享链接已失效（对方重新分享过），让对方重新分享一次再比价`
+                ? (blockedShops.length
+                    ? `本账号查价被服务端限了（${blockedShops.length} 家铺子回「分享链接已失效」）——当天标识不会失效，换面板里别的账号再查一次就行，标识都还在`
                     : '没有可比的铺子：先让面板里的账号各分享一次铺子，面板外的好友贴一次分享链接')
-                : `已扫描 ${shops.length} 个铺子${sellableCount ? `（含其它账号 ${sellableCount} 个）` : ''}，最高收购价 ${shops[0].totalPrice}${expiredShops.length ? `；${expiredShops.length} 家分享链接失效已移出` : ''}`,
+                : `已扫描 ${shops.length} 个铺子${sellableCount ? `（含其它账号 ${sellableCount} 个）` : ''}，最高收购价 ${shops[0].totalPrice}${blockedShops.length ? `；本账号被限，${blockedShops.length} 家没查到（换账号再扫）` : ''}`,
             errorMessage: failureMessage,
             cached: false,
             scannedAt: now,
         };
-        friendScanCache = { at: now, data };
+        friendScanCache = { accountId: own, dateKey, at: now, data };
         return data;
     }
 
@@ -1000,11 +1009,11 @@ function createYishuHuanfuActivityService(deps: any) {
                     params: sellParams,
                 });
             } catch (error: any) {
-                // cmd 92 用同一条标识能查到价，接着卖却回 1034184：
-                // 说明对方在这两步之间重新分享了。按「此链接作废」处理，删存档并给出可读原因。
-                if (!isOwn && isShareKeyExpiredError(error)) {
-                    const removed = dropExpiredShareKey(targetGid);
-                    throw expiredShareKeyError(targetGid, removed, '售卖被拒，');
+                // 上面那次 cmd 92 用同一条标识能查到价，接着卖却回 1034184：
+                // 跟链接本身无关，就是本账号这一下被限了（连发请求最容易撞上）。
+                // 存档保持不变，给一句能照着做的说明。
+                if (!isOwn && isLookupBlockedError(error)) {
+                    throw lookupBlockedError(targetGid, '售卖时');
                 }
                 throw error;
             }

@@ -296,6 +296,7 @@ async function loadProto(): Promise<void> {
     }
     types.CharityRedFlowerProgressRewardResult = root.lookupType('gamepb.activitypb.CharityRedFlowerProgressRewardResult');
     for (const name of [
+        'ActivityData',
         'YshfState', 'YshfCatalog', 'YshfClaimSeedRequest', 'YshfShopQueryRequest',
         'YshfSellRequest', 'YshfExchangeRequest', 'YshfRecordRequest',
         'YshfClaimCommissionRequest', 'YshfCatalogRequest', 'YshfShareRequest',

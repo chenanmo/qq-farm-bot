@@ -123,7 +123,7 @@ message WeatherResearchData {
 }
 
 // 以薯换福主模块扩展。ActivityService.Operate 的命令号位于 cmd，
-// 各命令的参数与响应分别复用 190+cmd 的槽位。
+// 各命令的参数与响应分别复用 100+cmd 的槽位。
 message YshfEmpty {}
 message YshfClaims { bool seed_claimed = 1; bool share_claimed = 2; }
 message YshfShareState { int64 bonus = 1; int64 field_2 = 2; int64 timestamp = 3; int64 field_4 = 4; }
