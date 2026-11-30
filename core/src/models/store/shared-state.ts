@@ -418,6 +418,12 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
         cfg.friendBlacklist = src.friendBlacklist.map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
     }
 
+    // 自动捣乱指定好友：保存时必须在这里保留，否则 setAccountConfigSnapshot
+    // 重新归一化时会被 fallback 覆盖回空数组，前端就会报“未能核实保存”。
+    if (Array.isArray(src.friendBadTargets)) {
+        cfg.friendBadTargets = [...new Set(src.friendBadTargets.map(Number).filter((n: number) => Number.isSafeInteger(n) && n > 0))];
+    }
+
     if (Array.isArray(src.ranchFriendBlacklist)) {
         cfg.ranchFriendBlacklist = src.ranchFriendBlacklist.map(Number).filter((n: number) => Number.isFinite(n) && n > 0);
     }
