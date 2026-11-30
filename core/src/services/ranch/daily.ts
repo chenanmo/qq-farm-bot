@@ -130,8 +130,20 @@ async function claimBenefit(): Promise<void> {
     const now = Date.now();
     try {
         const outcome = await dailyBenefit.claim();
-        benefit = { ...benefit, doneToday: true, lastAt: outcome.claimed && !outcome.skipped ? now : 0, nextCheckAt: 0, result: outcome.claimed ? 'ok' : 'none', lastError: '' };
+        const claimed = !!outcome.claimed;
+        const wasUnavailable = benefit.result === 'none';
+        // 只有「已领取」才是当日完成。商城福利在夜间可能还没刷新成可领状态，
+        // 这时如果直接标 doneToday，今天剩下的时间都不会再重试，表现为日常功能静默。
+        benefit = {
+            ...benefit,
+            doneToday: claimed,
+            lastAt: claimed ? now : 0,
+            nextCheckAt: claimed ? 0 : now + RETRY_MS,
+            result: claimed ? 'ok' : 'none',
+            lastError: '',
+        };
         if (!outcome.skipped) log('牧场', `每日福利已领取：${rewardText(outcome.rewards)}`, { module: 'ranch', event: 'ranch_daily_benefit', result: 'ok' });
+        else if (!claimed && !wasUnavailable) log('牧场', '每日福利暂不可领取，稍后重试', { module: 'ranch', event: 'ranch_daily_benefit', result: 'skipped' });
     } catch (error: any) {
         const unknown = isUnknown(error);
         benefit = { ...benefit, doneToday: unknown, lastAt: now, nextCheckAt: unknown ? 0 : now + RETRY_MS, result: 'error', lastError: String(error?.message || error) };
@@ -177,4 +189,9 @@ function markTasksChanged(): void {
     if (tasks.result !== 'error') tasks.nextCheckAt = 0;
 }
 
-module.exports = { claimShare, claimTasks, claimBenefit, getBenefitRoutineState, getShareRoutineState, getTaskRoutineState, getOverview, markTasksChanged };
+module.exports = { claimShare, claimTasks, claimBenefit, getBenefitRoutineState, getShareRoutineState, getTaskRoutineState, getOverview, markTasksChanged, getDateKey };
+
+/** 当前游戏日期（与每日分享/任务/福利的换日口径一致）。 */
+function getDateKey(): string {
+    return gameDate();
+}

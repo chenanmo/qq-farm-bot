@@ -19,6 +19,9 @@ const daily = require('./daily');
 const interactions = require('./friends');
 
 let nextCheckAt = 0;
+// 已完成阶段只对当前游戏日有效：跨日必须重新检查每日任务/分享/福利，
+// 否则上一轮让路时留下的 phase 标记会把新一天的领取一直跳过。
+let dailyPhaseDateKey = '';
 let lastCycleEndAt = 0;
 let retryAt = 0;
 let nextFriendIndex = 0;
@@ -174,6 +177,13 @@ function randomCheckIntervalMs(auto: RanchAutomationConfig): number {
 
 async function run(options: { farmDeadline?: () => number; canContinue?: () => boolean } = {}): Promise<void> {
     if (getRoutineState().doneToday) return;
+    const today = daily.getDateKey();
+    if (dailyPhaseDateKey !== today) {
+        dailyPhaseDateKey = today;
+        completedPhases.delete('tasks');
+        completedPhases.delete('share');
+        completedPhases.delete('benefit');
+    }
     const auto: RanchAutomationConfig = getAutomation();
     if (!cycleStartedAt) cycleStartedAt = Date.now();
     nextCheckAt = cycleStartedAt + randomCheckIntervalMs(auto);
