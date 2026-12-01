@@ -212,6 +212,9 @@ function createDataProvider(options: DataProviderOptions) {
         forgetYishuHuanfuShareKey: (accountRef: string, gid: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'forgetYishuHuanfuShareKey', gid)
         ),
+        redeemGiftCode: (accountRef: string, code: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCode', code)
+        ),
         claimCharityRedFlowerSeeds: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimCharityRedFlowerSeeds'),
         donateCharityRedFlowerLove: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'donateCharityRedFlowerLove'),
         claimCharityRedFlowerDailyGift: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimCharityRedFlowerDailyGift'),

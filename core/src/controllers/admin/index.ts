@@ -21,6 +21,7 @@ const { mountFriendRoutes } = require('./friend-routes');
 const { mountActivityCenterRoutes } = require('./activity-center-routes');
 const { mountCommerceRoutes } = require('./commerce-routes');
 const { mountSystemUpdateRoutes } = require('./system-update-routes');
+const { mountGiftCodeRoutes } = require('./giftcode-routes');
 const { readWebBuildInfo } = require('./web-version');
 const { mountWxLoginRoutes } = require('./wx-login-routes');
 const { mountQqLoginRoutes } = require('./qq-login-routes');
@@ -140,6 +141,7 @@ function startAdminServer(dataProvider: any): void {
     mountActivityCenterRoutes(app, ctx);
     mountCommerceRoutes(app, ctx);
     mountSystemUpdateRoutes(app, ctx);
+    mountGiftCodeRoutes(app, ctx);
 
     // SPA fallback
     app.get('*', (req: any, res: any) => {

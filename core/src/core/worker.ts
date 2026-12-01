@@ -1282,6 +1282,9 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'forgetYishuHuanfuShareKey':
                     result = await require('../services/activity-center').forgetYishuHuanfuShareKey(args[0]);
                     break;
+                case 'redeemGiftCode':
+                    result = await require('../services/giftcode').redeemGiftCode(args[0]);
+                    break;
                 case 'claimCharityRedFlowerSeeds':
                     result = await require('../services/activity-center').claimCharityRedFlowerSeeds();
                     break;

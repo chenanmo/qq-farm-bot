@@ -56,6 +56,7 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'marqueepb.proto'),
         getResourcePath('proto', 'paypb.proto'),
         getResourcePath('proto', 'rechargebonuspb.proto'),
+        getResourcePath('proto', 'giftcode.proto'),
         getResourcePath('proto', 'uicproxypb.proto'),
         getResourcePath('proto', 'mutantpb.proto'),
         getResourcePath('proto', 'miscpb.proto'),
@@ -304,6 +305,10 @@ async function loadProto(): Promise<void> {
         'YshfCommissionReply', 'YshfExchangeReply', 'YshfShareReply',
     ]) types[name] = root.lookupType(`gamepb.activitypb.${name}`);
     types.ActivityOperateReply = root.lookupType('gamepb.activitypb.ActivityOperateReply');
+    // CoreItem 是 corepb.Item 的短名：口令回包按 items 解，其它模块也可能复用。
+    types.CoreItem = root.lookupType('corepb.Item');
+    types.GiftCodeRedeemRequest = root.lookupType('gamepb.giftcode.RedeemGiftCodeRequest');
+    types.GiftCodeRedeemReply = root.lookupType('gamepb.giftcode.RedeemGiftCodeReply');
     types.GetWeatherStatusRequest = root.lookupType('gamepb.weatherpb.GetWeatherStatusRequest');
     types.GetWeatherStatusReply = root.lookupType('gamepb.weatherpb.GetWeatherStatusReply');
     types.GetSeasonInfoRequest = root.lookupType('gamepb.seasonpb.GetSeasonInfoRequest');
