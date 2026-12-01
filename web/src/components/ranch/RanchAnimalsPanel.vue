@@ -6,6 +6,7 @@ import { BUCKETS, formatCount, formatDuration, formatHours, RANCH_IMAGE, useRanc
 import RanchAnimalCard from '@/components/ranch/RanchAnimalCard.vue'
 import RanchFeedMenu from '@/components/ranch/RanchFeedMenu.vue'
 import RanchGate from '@/components/ranch/RanchGate.vue'
+import RanchPatrolCountdown from '@/components/ranch/RanchPatrolCountdown.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import { useRanchStore } from '@/stores/ranch'
 
@@ -107,9 +108,10 @@ function target(animal: any) {
     <RanchGate @retry="refresh">
       <div class="personal-panel__card farm-card rounded-2xl !p-0">
         <div class="ranch-head panel-sticky">
-          <h3 class="flex items-center gap-2 text-lg font-bold">
+          <h3 class="flex flex-wrap items-center gap-2 text-lg font-bold">
             <span class="i-carbon-pet-image-o text-green-600" /> 动物详情
             <small class="ranch-head__count">{{ animals.length }} / {{ capacity }}</small>
+            <RanchPatrolCountdown compact />
           </h3>
           <div class="ranch-actions">
             <NButton :disabled="disabled || !hazards" :title="cleanHint" @click="requestDirect('clean')">
