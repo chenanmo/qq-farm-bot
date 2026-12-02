@@ -10,7 +10,7 @@ const path = require('node:path');
 const express = require('express');
 
 const { CONFIG } = require('../../config/config');
-const { getResourcePath } = require('../../config/runtime-paths');
+const { getResourcePath, getGameConfigOverlayDir } = require('../../config/runtime-paths');
 const { createModuleLogger } = require('../../services/logger');
 
 const { createAdminContext } = require('./context');
@@ -22,6 +22,7 @@ const { mountActivityCenterRoutes } = require('./activity-center-routes');
 const { mountCommerceRoutes } = require('./commerce-routes');
 const { mountSystemUpdateRoutes } = require('./system-update-routes');
 const { mountGiftCodeRoutes } = require('./giftcode-routes');
+const { mountGameResourceSyncRoutes } = require('./game-resource-sync-routes');
 const { readWebBuildInfo } = require('./web-version');
 const { mountWxLoginRoutes } = require('./wx-login-routes');
 const { mountQqLoginRoutes } = require('./qq-login-routes');
@@ -129,6 +130,19 @@ function startAdminServer(dataProvider: any): void {
         adminLogger.warn('web build not found', { webDist });
         app.get('/', (_req: any, res: any) => sendDynamicIndex(res, 200));
     }
+    // 官方资源热同步的覆盖层优先：新版本配置/图标落在 data/game-config-sync，
+    // 命中就返回覆盖层文件，没命中再回落到内置目录。
+    const overlayStaticCache = new Map<string, any>();
+    app.use('/game-config', (req: any, res: any, next: any) => {
+        const overlayDir = getGameConfigOverlayDir();
+        if (!overlayDir || !fs.existsSync(overlayDir)) return next();
+        let mw = overlayStaticCache.get(overlayDir);
+        if (!mw) {
+            mw = express.static(overlayDir, { maxAge: 0, dotfiles: 'ignore' });
+            overlayStaticCache.set(overlayDir, mw);
+        }
+        return mw(req, res, next);
+    });
     app.use('/game-config', express.static(getResourcePath('gameConfig')));
 
     // Mount route modules
@@ -142,6 +156,7 @@ function startAdminServer(dataProvider: any): void {
     mountCommerceRoutes(app, ctx);
     mountSystemUpdateRoutes(app, ctx);
     mountGiftCodeRoutes(app, ctx);
+    mountGameResourceSyncRoutes(app, ctx);
 
     // SPA fallback
     app.get('*', (req: any, res: any) => {

@@ -15,6 +15,7 @@ import AutomationSettingsForm from '@/components/settings/AutomationSettingsForm
 import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import ReleaseRollbackPanel from '@/components/settings/ReleaseRollbackPanel.vue'
+import GameResourceSyncPanel from '@/components/settings/GameResourceSyncPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -2596,6 +2597,24 @@ onBeforeUnmount(() => {
                 </div>
               </section>
             </div>
+
+            <section class="min-w-0 farm-card rounded-lg p-4 xl:col-span-2">
+              <div class="mb-4 flex items-start gap-3">
+                <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-green-50 text-green-600 dark:bg-green-900/25 dark:text-green-400">
+                  <span class="i-carbon-cloud-download text-xl" />
+                </div>
+                <div>
+                  <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                    官方资源同步
+                  </h4>
+                  <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                    从官方 CDN 拉取新版配置表、物品与作物图标及变异贴图，写入独立覆盖层并热重载生效
+                  </p>
+                </div>
+              </div>
+
+              <GameResourceSyncPanel />
+            </section>
 
             <section class="system-update-card min-w-0 farm-card rounded-lg p-4 xl:col-span-2">
               <div class="mb-4 flex items-start gap-3">

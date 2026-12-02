@@ -808,7 +808,7 @@ async function autoPlantEmptyLands(deadLandIds: number[], emptyLandIds: number[]
     if (landsToPlant.length === 0) return { plantedLands: [] };
 
     if (pacing.defer && !pacing.readyToPlant) {
-        const observedLandIds = [...new Set<number>(landsToPlant.map(toNum).filter((id: number) => id > 0))];
+        const observedLandIds = [...new Set<number>(landsToPlant.map((id: any) => toNum(id)).filter((id: number) => id > 0))];
         const pending = new Set<number>((pacing.pendingLandIds || []).map((id: any) => toNum(id)).filter((id: number) => id > 0));
         const newlyObserved = observedLandIds.filter(id => !pending.has(id));
         for (const id of observedLandIds) pending.add(id);
