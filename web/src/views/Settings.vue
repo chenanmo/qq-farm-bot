@@ -16,6 +16,7 @@ import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import ReleaseRollbackPanel from '@/components/settings/ReleaseRollbackPanel.vue'
 import GameResourceSyncPanel from '@/components/settings/GameResourceSyncPanel.vue'
+import GiftCodeRedeemCard from '@/components/settings/GiftCodeRedeemCard.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -2596,6 +2597,10 @@ onBeforeUnmount(() => {
                   </BaseButton>
                 </div>
               </section>
+            </div>
+
+            <div class="xl:col-span-2">
+              <GiftCodeRedeemCard />
             </div>
 
             <section class="min-w-0 farm-card rounded-lg p-4 xl:col-span-2">
