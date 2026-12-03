@@ -230,7 +230,7 @@ function createSystemUpdateService(options: SystemUpdateServiceOptions = {}) {
         } else if (invocationId) {
             applyUnsupportedReason = '当前服务由 systemd 托管，可先在网页拉取代码，再到终端执行更新或重启。';
         } else if (!controlManaged) {
-            applyUnsupportedReason = '仅通过 start.sh 启动的后台托管模式支持网页一键更新；当前可先拉取代码，再执行 bash ./update.sh all 或重启生效。';
+            applyUnsupportedReason = '仅通过 start.sh 以托管模式启动时支持网页一键更新；当前可先拉取代码，再重新构建并重启服务（Windows 可用 node tools/service-control.mjs start 以托管模式启动）。';
         } else {
             applySupported = true;
         }

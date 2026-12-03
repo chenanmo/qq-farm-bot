@@ -10,6 +10,24 @@ import viteCompression from 'vite-plugin-compression'
 
 const webPackageJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8'))
 
+/** 与 core/src/config/config.ts 相同的端口解析顺序：环境变量 → 根目录 .env 的 PORT → 3008。 */
+function readConfiguredPort(): number {
+  try {
+    const envPath = fileURLToPath(new URL('../.env', import.meta.url))
+    const match = readFileSync(envPath, 'utf8').match(/^\s*(?:export\s+)?PORT\s*=\s*['"]?([^\s'"#]+)['"]?\s*(?:#.*)?$/m)
+    const port = Number(match?.[1])
+    return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0
+  }
+  catch {
+    return 0
+  }
+}
+
+const backendPort = Number(
+  process.env.ADMIN_PORT || process.env.FARM_PORT || process.env.PORT || readConfiguredPort() || 3008,
+)
+const backendTarget = `http://localhost:${backendPort}`
+
 // https://vitejs.dev/config/
 export default defineConfig(({ command, mode }) => {
   const analyzeBuild = mode === 'analyze'
@@ -111,16 +129,16 @@ export default defineConfig(({ command, mode }) => {
     server: {
       proxy: {
         '/socket.io': {
-          target: 'http://localhost:3007',
+          target: backendTarget,
           changeOrigin: true,
           ws: true,
         },
         '/api': {
-          target: 'http://localhost:3007',
+          target: backendTarget,
           changeOrigin: true,
         },
         '/game-config': {
-          target: 'http://localhost:3007',
+          target: backendTarget,
           changeOrigin: true,
         },
       },
