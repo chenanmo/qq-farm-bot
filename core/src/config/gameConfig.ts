@@ -175,7 +175,7 @@ const assetImageIds = new Map<string, number>();
 const ACTIVITY_ITEM_IMAGE_PATHS: Record<number, string> = {
     1033: '/activity-assets/yishu-huanfu/luck-coin.svg',
     20307: '/activity-assets/yishu-huanfu/sweet-potato-seed.svg',
-    40307: '/activity-assets/yishu-huanfu/sweet-potato.svg',
+    1032: '/activity-assets/yishu-huanfu/sweet-potato.svg',
     1040307: '/activity-assets/yishu-huanfu/mutant-sweet-potato.svg',
     101627: '/activity-assets/yishu-huanfu/reward.svg',
 };

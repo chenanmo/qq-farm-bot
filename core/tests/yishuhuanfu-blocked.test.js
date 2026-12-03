@@ -117,7 +117,7 @@ function createHarness(types) {
         businessError,
         positiveDecimal: value => String(value),
         activityWindowIsActive: () => true,
-        readBagBalances: () => new Map([['20307', '0'], ['40307', '0'], ['1033', '0']]),
+        readBagBalances: () => new Map([['20307', '0'], ['1032', '0'], ['1033', '0']]),
         serializeMutation: operation => operation(),
         getActivityCenterSnapshot: async () => ({}),
         getUserState: () => ({ gid: OWN_GID }),
