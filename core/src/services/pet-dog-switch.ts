@@ -30,7 +30,7 @@ const GUARD_GIFT_SKILL_ID: number = 2001;
 const GUARD_GIFT_DAILY_LIMIT: number = 30;
 
 const CHECK_INTERVAL_MS: number = 10 * 60 * 1000;
-const INITIAL_DELAY_MS: number = 150 * 1000;
+const INITIAL_DELAY_MS: number = 5 * 60 * 1000;
 
 interface DogSwitchMemory {
     /** 最近一次确认「护主犬礼包次数用完」的日期；跨日自动失效。 */
@@ -203,6 +203,19 @@ export async function runPetDogSwitch(): Promise<any> {
         if (plan.action === 'keep') {
             updateExhaustedMemory(plan.exhausted, today);
             return { ...state, ...plan, switched: false };
+        }
+
+        // 切换是写操作，下发前再核对一次：两次 GetDogInfo 之间可能跨日或服务端状态变化，
+        // 拿着旧判断切下去会把刚恢复的护主犬又切走（或反之）。重查结果仍要切同一只狗才执行。
+        const recheckState: DogSwitchState = buildDogSwitchState(await getDogInfo());
+        const recheckToday: string = getSystemDateKey();
+        const recheckPlan: DogSwitchPlan = planDogSwitch(recheckState, {
+            today: recheckToday,
+            exhaustedDateKey: loadMemory().exhaustedDateKey,
+        });
+        if (recheckPlan.action === 'keep' || recheckPlan.targetDogId !== plan.targetDogId) {
+            updateExhaustedMemory(recheckPlan.exhausted, recheckToday);
+            return { ...recheckState, ...recheckPlan, switched: false, rechecked: true };
         }
 
         await deployDog(plan.targetDogId);

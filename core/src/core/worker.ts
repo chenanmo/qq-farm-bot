@@ -122,6 +122,8 @@ let nextHelpRunAt: number = 0;
 let nextStealRunAt: number = 0;
 // 网关卡住时各定时任务的退避时长（毫秒），0 表示按正常间隔跑
 const businessBackoffMs: Record<string, number> = { farm: 0, friend: 0, ranch: 0 };
+// 牧场单轮巡查兜底超时：超过则中止本轮并推进下次时间，避免全局自动任务锁被卡死
+const RANCH_PATROL_TIMEOUT_MS: number = 5 * 60 * 1000;
 let lastStatusHash: string = '';
 let lastStatusSentAt: number = 0;
 let onSellGain: ((deltaGold: any) => void) | null = null;
@@ -175,23 +177,53 @@ function runRanchRoutine(detached = false): Promise<void> {
     ranchRoutineQueued = true;
     return runExclusiveAutomationTask('ranch_routine', async () => {
         if (!loginReady || generation !== runtimeGeneration) return;
-        // 排队期间农场可能已到期，拿到锁后重新判断，避免空切一次牧场。
-        if (farmTaskRunning || friendTaskRunning || Date.now() >= Math.min(nextFarmRunAt, nextFriendRunAt)) return;
+        // 排队期间农场/好友可能已到期或仍在跑，拿到锁后重新判断；让路时推进
+        // 牧场下一次巡查时间，避免前端一直显示「巡查中」且调度器空转。
+        if (farmTaskRunning || friendTaskRunning || Date.now() >= Math.min(nextFarmRunAt, nextFriendRunAt)) {
+            ranchAutomation.deferPatrol(30_000);
+            return;
+        }
         const deferMs = nextBusinessTickDeferMs('ranch');
         if (deferMs > 0) {
             ranchDeferredUntil = Date.now() + deferMs;
+            ranchAutomation.deferPatrol(deferMs);
             return;
         }
         if (!isGatewayIdleForLowPriority(getGatewayLoad())) {
             ranchDeferredUntil = Date.now() + 1000;
+            ranchAutomation.deferPatrol(1000);
             return;
         }
         const state = ranchAutomation.getRoutineState();
         if (state.doneToday || Date.now() < state.nextCheckAt) return;
-        await runWithRequestClass('friend', () => ranchAutomation.run({
-            farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt),
-            canContinue: () => loginReady && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
-        }));
+
+        // 单轮巡查兜底超时：防止某个 RPC 挂起把自动任务全局锁卡死，
+        // 超时后本轮中止、推进下次时间，真正的连接状态由底层请求超时兜底。
+        let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
+        try {
+            await Promise.race([
+                runWithRequestClass('friend', () => ranchAutomation.run({
+                    farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt),
+                    canContinue: () => loginReady && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
+                })),
+                new Promise<never>((_, reject) => {
+                    timeoutTimer = setTimeout(() => {
+                        reject(Object.assign(new Error('牧场巡查超时，本轮中止'), { code: 'RANCH_PATROL_TIMEOUT' }));
+                    }, RANCH_PATROL_TIMEOUT_MS);
+                }),
+            ]);
+        } catch (error: any) {
+            if (error?.code === 'RANCH_PATROL_TIMEOUT') {
+                ranchAutomation.deferPatrol(RANCH_PATROL_TIMEOUT_MS);
+                logWarn('牧场', '牧场巡查超时，本轮中止并退避', {
+                    module: 'ranch', event: 'ranch_automation', result: 'timeout',
+                });
+                return;
+            }
+            throw error;
+        } finally {
+            if (timeoutTimer) clearTimeout(timeoutTimer);
+        }
     }, { detached }).finally(() => {
         ranchRoutineQueued = false;
         scheduleUnifiedNextTick();

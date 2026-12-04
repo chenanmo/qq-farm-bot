@@ -620,8 +620,14 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
     }
 }
 
+/** 让路/退避时把下一次巡查时间往后推，避免前端一直显示「巡查中」且调度器空转。 */
+function deferPatrol(ms: number): void {
+    nextCheckAt = Math.max(nextCheckAt, Date.now() + Math.max(1000, Number(ms) || 0));
+}
+
 module.exports = {
     run, getRoutineState, selectAnimal, requestMarketCheck, noteMarketVisit, noteBookReward, noteRanchFacilities,
+    deferPatrol,
     resetSchedule: () => {
         requestMarketCheck();
         nextCheckAt = 0;
