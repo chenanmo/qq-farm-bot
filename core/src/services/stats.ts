@@ -48,6 +48,7 @@ interface OperationsMap {
     helpFarming: number;
     taskClaim: number;
     sell: number;
+    guardGift: number;
     upgrade: number;
     levelUp: number;
 }
@@ -61,6 +62,7 @@ const operations: OperationsMap = {
     helpFarming: 0,
     taskClaim: 0,
     sell: 0,
+    guardGift: 0,
     upgrade: 0,
     levelUp: 0,
 };

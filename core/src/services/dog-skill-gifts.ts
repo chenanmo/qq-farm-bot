@@ -4,6 +4,7 @@ const { getItemById } = require('../config/gameConfig');
 const { sendMsgAsync } = require('../utils/network');
 const { types } = require('../utils/proto');
 const { log, logWarn, toNum } = require('../utils/utils');
+const { recordOperation } = require('./stats');
 
 const DOG_SKILL_GIFT_ITEM_ID: number = 101351;
 let pendingClaim: Promise<any> | null = null;
@@ -68,6 +69,8 @@ async function checkAndClaimDogSkillGifts(pendingCountHint?: any, propagateError
             const itemName: string = String(itemInfo?.name || (itemId > 0 ? `物品#${itemId}` : '宠物礼包'));
 
             if (claimedCount > 0) {
+                // 今日统计「同气连枝礼包」按实际领取数量累加（护主犬看护成功掉落的礼包）。
+                recordOperation('guardGift', claimedCount);
                 log('宠物', `拾取${itemName} x${claimedCount}`, {
                     module: 'dog',
                     event: '领取同气连枝礼包',

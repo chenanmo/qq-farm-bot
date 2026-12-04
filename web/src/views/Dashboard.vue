@@ -197,20 +197,21 @@ function formatDuration(seconds: number) {
 
 const OP_META: Record<string, { label: string, icon: string, color: string }> = {
   harvest: { label: '收获', icon: 'i-carbon-wheat', color: 'text-green-500' },
-  farming: { label: '一键务农', icon: 'i-carbon-agriculture-analytics', color: 'text-yellow-500' },
   fertilize: { label: '施肥', icon: 'i-carbon-chemistry', color: 'text-emerald-500' },
   plant: { label: '种植', icon: 'i-carbon-sprout', color: 'text-lime-500' },
   steal: { label: '偷菜', icon: 'i-carbon-run', color: 'text-orange-500' },
   helpFarming: { label: '帮务农', icon: 'i-carbon-collaborate', color: 'text-yellow-400' },
   taskClaim: { label: '任务', icon: 'i-carbon-task-complete', color: 'text-indigo-500' },
   sell: { label: '出售', icon: 'i-carbon-currency-dollar', color: 'text-pink-500' },
+  guardGift: { label: '同气连枝礼包', icon: 'i-carbon-gift', color: 'text-rose-500' },
 }
 
 const filteredOperations = computed(() => {
   const ops = status.value?.operations || {}
   const result: Record<string, number> = {}
   for (const key of Object.keys(ops)) {
-    if (key !== 'upgrade' && key !== 'levelUp') {
+    // 一键务农不再展示，同气连枝礼包改为展示今日获得数量。
+    if (key !== 'upgrade' && key !== 'levelUp' && key !== 'farming') {
       result[key] = ops[key]
     }
   }
