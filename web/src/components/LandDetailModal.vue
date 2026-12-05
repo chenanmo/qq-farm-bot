@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { NCard } from 'naive-ui/es/card'
 import { NModal } from 'naive-ui/es/modal'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import { useAccountStore } from '@/stores/account'
+import { useFarmStore } from '@/stores/farm'
+import { useToastStore } from '@/stores/toast'
 
 const props = defineProps<{ land: any, player: any, connected: boolean }>()
 const emit = defineEmits<{ close: [] }>()
+const accountStore = useAccountStore()
+const farmStore = useFarmStore()
+const toast = useToastStore()
+const upgrading = ref(false)
 const info = computed(() => props.land?.landInfo)
 const metrics = [
   { key: 'yieldBonus', label: '产量加成', unit: '%' },
@@ -30,6 +38,27 @@ const costs = computed(() => (info.value?.costs || []).map((cost: any) => {
   return { ...cost, available: balance, missing: balance === null ? null : required > balance ? required - balance : 0n }
 }))
 const levelMet = computed(() => props.connected && Number(props.player?.level) >= Number(info.value?.needLevel))
+// 只在「可升级」的土地详情里提供手动升级按钮；解锁仍由自动流程处理。
+const canUpgrade = computed(() => props.connected && info.value?.mode === 'upgrade')
+const upgradeAllowed = computed(() => !!info.value?.serverAllowed && !info.value?.unknown)
+
+async function handleUpgradeLand(): Promise<void> {
+  const accountId = String(accountStore.currentAccount?.id || '')
+  if (!accountId || upgrading.value || !canUpgrade.value || !upgradeAllowed.value)
+    return
+  upgrading.value = true
+  try {
+    const result = await farmStore.operate(accountId, 'upgrade', Number(props.land?.id))
+    const actions = Array.isArray(result?.actions) && result.actions.length ? result.actions.join('、') : '升级'
+    toast.success(`${actions} 完成`)
+  }
+  catch {
+    // 请求层已经统一弹出错误提示，这里不再重复提示。
+  }
+  finally {
+    upgrading.value = false
+  }
+}
 function format(value: unknown) {
   const parsed = integer(value)
   return parsed === null ? '—' : parsed.toLocaleString('zh-CN')
@@ -106,6 +135,19 @@ function format(value: unknown) {
           <p v-else-if="info.serverAllowed && connected" class="land-detail-improved">
             当前可{{ info.mode === 'unlock' ? '解锁' : '升级' }}
           </p>
+          <div v-if="canUpgrade" class="land-detail-upgrade">
+            <BaseButton
+              variant="primary"
+              size="sm"
+              block
+              :loading="upgrading"
+              :disabled="!upgradeAllowed"
+              :title="upgradeAllowed ? `升级土地#${land?.id}` : '当前条件未满足，无法升级'"
+              @click="handleUpgradeLand"
+            >
+              升级土地
+            </BaseButton>
+          </div>
         </section>
       </div>
       <p v-else>
@@ -120,6 +162,10 @@ function format(value: unknown) {
   width: min(480px, calc(100vw - 24px));
   max-height: calc(100dvh - 32px);
   border-radius: 20px;
+}
+
+.land-detail-upgrade {
+  margin-top: 12px;
 }
 .land-detail-modal :deep(.n-card-content) {
   display: flex;

@@ -347,8 +347,8 @@ async function runFarmOperation(
     if (hasTargetLandId && (!Number.isSafeInteger(targetLandId) || targetLandId <= 0)) {
         throw new Error('地块编号无效');
     }
-    if (hasTargetLandId && opType !== 'clear') {
-        throw new Error('指定地块仅支持单点务农');
+    if (hasTargetLandId && opType !== 'clear' && opType !== 'upgrade') {
+        throw new Error('指定地块仅支持单点务农或升级');
     }
 
     // 摘要
@@ -467,6 +467,35 @@ async function runFarmOperation(
     // 执行土地解锁/升级（手动 upgrade 总是执行；自动 all 受开关控制）
     const shouldAutoUpgrade = opType === 'all' && isAutomationOn('land_upgrade');
     if (shouldAutoUpgrade || opType === 'upgrade') {
+        // 土地详情页的单块升级/解锁：只处理指定地块，不连带其它可升级土地。
+        if (hasTargetLandId) {
+            const canUnlock = status.unlockable.includes(targetLandId);
+            const canUpgrade = status.upgradable.includes(targetLandId);
+            if (!canUnlock && !canUpgrade) {
+                throw new Error(`土地#${targetLandId} 当前不可解锁或升级`);
+            }
+            try {
+                if (canUnlock) {
+                    await unlockLand(targetLandId, false);
+                    log('解锁', `土地#${targetLandId} 解锁成功`, {
+                        module: 'farm', event: '解锁土地', result: 'ok', landId: targetLandId,
+                    });
+                    actions.push(`解锁#${targetLandId}`);
+                } else {
+                    const reply = await upgradeLand(targetLandId);
+                    const newLevel = reply.land ? toNum(reply.land.level) : '?';
+                    log('升级', `土地#${targetLandId} 升级成功 → 等级${newLevel}`, {
+                        module: 'farm', event: '升级土地', result: 'ok', landId: targetLandId, level: newLevel,
+                    });
+                    actions.push(`升级#${targetLandId}`);
+                    recordOperation('upgrade', 1);
+                }
+            } catch (e: any) {
+                logWarn(canUnlock ? '解锁' : '升级', `土地#${targetLandId} ${canUnlock ? '解锁' : '升级'}失败: ${e.message}`);
+                if (propagateErrors) throw e;
+            }
+            return { hadWork: actions.length > 0, actions };
+        }
         if (status.unlockable.length > 0 || status.upgradable.length > 0) fertilizerSnapshot = undefined;
         if (status.unlockable.length > 0) {
             let unlocked: number = 0;
