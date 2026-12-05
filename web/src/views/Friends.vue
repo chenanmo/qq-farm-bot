@@ -153,6 +153,8 @@ const friendsLoadedAccount = ref('')
 const blacklistLoadedAccount = ref('')
 const interactRecordsLoadedAccount = ref('')
 const petSyncRunning = ref(false)
+const petSyncStopping = ref(false)
+const petSyncStatusAccount = ref('')
 const showPetCacheModal = ref(false)
 const petCacheLoading = ref(false)
 const petCacheEntries = ref<any[]>([])
@@ -202,10 +204,18 @@ function setActiveTab(value: string) {
 async function syncFriendPetsNow() {
   const accountId = currentAccountId.value
   if (!accountId || petSyncRunning.value) return
+  if (friendStore.petSyncStoppedToday) {
+    toast.info('今天的好友宠物同步已停止，明天会自动恢复')
+    return
+  }
   petSyncRunning.value = true
   try {
     const result = await friendStore.syncFriendPets(accountId)
     if (accountId !== currentAccountId.value || !result) return
+    if (result.reason === 'stopped_today') {
+      toast.info('今天的好友宠物同步已停止，明天会自动恢复')
+      return
+    }
     toast.info(`宠物同步本轮结束：确认 ${Number(result.checked) || 0} 位，待补 ${Number(result.deferred) || 0} 位`)
   }
   catch (e: any) {
@@ -214,6 +224,28 @@ async function syncFriendPetsNow() {
   finally {
     petSyncRunning.value = false
   }
+}
+
+async function loadPetSyncStatus(accountId: string) {
+  if (!accountId || petSyncStatusAccount.value === accountId) return
+  petSyncStatusAccount.value = accountId
+  await friendStore.fetchFriendPetSyncStatus(accountId)
+}
+
+function stopFriendPetSyncNow() {
+  const accountId = currentAccountId.value
+  if (!accountId || petSyncStopping.value || friendStore.petSyncStoppedToday) return
+  confirmAction('确定停止今天的好友宠物同步吗？今天不会再自动同步，明天会自动恢复。', async () => {
+    if (accountId !== currentAccountId.value) return
+    petSyncStopping.value = true
+    try {
+      const result = await friendStore.stopFriendPetSync(accountId)
+      toast.success(`已停止今天的好友宠物同步${result?.wasRunning ? '，当前轮次会在片刻后退出' : ''}，明天自动恢复`)
+    }
+    finally {
+      petSyncStopping.value = false
+    }
+  })
 }
 
 const showConfirm = ref(false)
@@ -518,8 +550,10 @@ function loadTabData() {
   if (!accountId || !currentAccountRunning.value)
     return
 
-  if (activeTab.value === 'friends')
+  if (activeTab.value === 'friends') {
     void loadData()
+    void loadPetSyncStatus(accountId)
+  }
   if (activeTab.value === 'blacklist' && blacklistLoadedAccount.value !== accountId) {
     blacklistLoadedAccount.value = accountId
     void friendStore.fetchBlacklist(accountId)
@@ -562,6 +596,7 @@ watch(currentAccountId, () => {
   friendsLoadedAccount.value = ''
   blacklistLoadedAccount.value = ''
   interactRecordsLoadedAccount.value = ''
+  petSyncStatusAccount.value = ''
   showGidListModal.value = false
   showBatchAddGidModal.value = false
   batchGidInput.value = ''
@@ -573,6 +608,7 @@ watch(friendDataLoadScope, (scope) => {
     friendsLoadedAccount.value = ''
     blacklistLoadedAccount.value = ''
     interactRecordsLoadedAccount.value = ''
+    petSyncStatusAccount.value = ''
   }
   void loadData()
   loadTabData()
@@ -1008,12 +1044,23 @@ async function handleBatchAddKnownFriendGids() {
         <NButton
           secondary
           :loading="petSyncRunning"
-          :disabled="!currentAccountId || !currentAccountRunning"
-          title="手动同步好友宠物"
+          :disabled="!currentAccountId || !currentAccountRunning || friendStore.petSyncStoppedToday"
+          :title="friendStore.petSyncStoppedToday ? '今天的好友宠物同步已停止，明天自动恢复' : '手动同步好友宠物'"
           @click="syncFriendPetsNow"
         >
           <template #icon><span class="i-carbon-pet-image" /></template>
           同步宠物
+        </NButton>
+        <NButton
+          secondary
+          type="error"
+          :loading="petSyncStopping"
+          :disabled="!currentAccountId || !currentAccountRunning || friendStore.petSyncStoppedToday"
+          :title="friendStore.petSyncStoppedToday ? '今天已停止，明天自动恢复' : '停止今天的自动同步，明天自动恢复'"
+          @click="stopFriendPetSyncNow"
+        >
+          <template #icon><span class="i-carbon-stop-outline" /></template>
+          {{ friendStore.petSyncStoppedToday ? '今日已停止' : '停止同步' }}
         </NButton>
         <NButton secondary :disabled="!currentAccountId || !currentAccountRunning" @click="openPetCacheModal">
           <template #icon><span class="i-carbon-catalog" /></template>
@@ -1571,7 +1618,7 @@ async function handleBatchAddKnownFriendGids() {
     <NModal :show="showPetCacheModal" @update:show="showPetCacheModal = $event">
       <NCard class="gid-list-card" title="好友宠物缓存" :bordered="false" closable @close="showPetCacheModal = false">
         <p class="mt-0 text-sm text-gray-500 dark:text-gray-400">
-          已缓存 {{ petCacheEntries.length }} 位好友。已验证有护主犬的好友会跨日保留，每日同步直接跳过；其余好友每天重新确认。清空后会重新同步。
+          已确认 {{ petCacheEntries.length }} 位好友有护主犬，跨日保留，每日同步直接跳过；其余好友每天重新确认。清空后会重新同步。
         </p>
         <div class="mb-4 flex justify-end">
           <NButton type="error" secondary :loading="petCacheClearing" :disabled="petCacheEntries.length === 0" @click="clearPetCache">

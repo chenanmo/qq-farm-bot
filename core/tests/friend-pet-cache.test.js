@@ -17,6 +17,8 @@ const {
     isFullSyncDoneToday,
     markFullSyncDone,
     getFriendPetCacheStats,
+    getFriendPetCacheEntries,
+    clearFriendPetCache,
     flushFriendPetCacheNow,
     resetFriendPetCacheMemory,
 } = require('../dist/services/friend/pet-cache');
@@ -135,6 +137,10 @@ test('已验证有护主犬的好友跨日跳过同步，其余好友重新确�
     recordFriendDog(6102, 90001);
     flushFriendPetCacheNow();
 
+    // 跨日缓存里只允许出现确认有护主犬的好友，其他狗/无狗不入这份缓存。
+    const protectState = JSON.parse(fs.readFileSync(protectDogCacheFile(), 'utf8'));
+    assert.deepEqual(Object.keys(protectState.entries), ['6101']);
+
     // 模拟跨日：当天结论作废，但护主犬单独缓存保留。
     const file = cacheFile();
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -231,6 +237,28 @@ test('同步节奏自适应：干净跑完就加量加速，让路一次就退�
     assert.equal(planNextSyncPacing({ outcome: 'synced' }, base).delayMs, tuning.SYNC_CHECK_INTERVAL_MS);
     assert.equal(planNextSyncPacing({ outcome: 'fresh', reason: 'done_today' }, base).delayMs, tuning.SYNC_CHECK_INTERVAL_MS);
     assert.equal(planNextSyncPacing(null, base).delayMs, tuning.SYNC_CHECK_INTERVAL_MS);
+});
+
+test('宠物缓存列表只展示确认有护主犬的好友，其他宠物不进入跨日缓存', () => {
+    recordFriendDog(7101, PROTECT_DOG_ID);
+    recordFriendDog(7102, 90001);
+    recordFriendDog(7103, 0);
+
+    const entries = getFriendPetCacheEntries();
+    // 其他狗/无狗只用于当天去重，不能出现在「好友宠物缓存」列表里。
+    assert.deepEqual(entries.map(entry => entry.gid), [7101]);
+    assert.equal(entries[0].state, 'protect');
+    assert.equal(entries[0].verified, true);
+});
+
+test('清空缓存的条数与缓存列表一致，只按护主犬好友计数', () => {
+    recordFriendDog(7201, PROTECT_DOG_ID);
+    recordFriendDog(7202, 90001);
+    recordFriendDog(7203, 0);
+
+    assert.equal(clearFriendPetCache(), 1);
+    assert.deepEqual(getFriendPetCacheEntries(), []);
+    assert.equal(getFriendPetCacheStats().protect, 0);
 });
 
 test('好友列表的宠物 DTO 区分护主犬、其他狗、无狗与未确认', () => {

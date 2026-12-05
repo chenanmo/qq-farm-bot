@@ -12,28 +12,30 @@ export {};
  * 1. critical   —— 心跳 / ACE AntiData。掉了就直接下线，必须永远有槽位。
  * 2. foreground —— 用户在面板上的前台操作。人在等结果，优先级仅次于保命流量。
  * 3. farm       —— 自己农场的后台定时任务。
- * 4. friend     —— 好友农场的后台定时任务。
- * 5. background —— 宠物同步等「补数据」任务，只在网关完全空闲时才发。
+ * 4. ranch      —— 牧场巡查。排在农场之后、好友巡查之前。
+ * 5. friend     —— 好友农场的后台定时任务。
+ * 6. background —— 宠物同步、商店自动购买、宠物切换等「补数据/低频」任务，
+ *                  只在网关完全空闲时才发。
  *
  * 容量约束：
  * - critical 的两条通道（heartbeat / ace）各自保留一个槽位，互不挤占；
- * - 业务流量（foreground/farm/friend）总在途不超过 MAX_BUSINESS_IN_FLIGHT；
- * - 其中非前台业务（farm/friend）不超过 MAX_NON_FOREGROUND_BUSINESS_IN_FLIGHT，
+ * - 业务流量（foreground/farm/ranch/friend）总在途不超过 MAX_BUSINESS_IN_FLIGHT；
+ * - 其中非前台业务（farm/ranch/friend）不超过 MAX_NON_FOREGROUND_BUSINESS_IN_FLIGHT，
  *   所以前台操作至少保留两个槽位；前台请求排队时，新的后台业务请求会让路；
  * - background 只在连接彻底空闲（没有在途请求、队列里也没有别的班次）时才发；
  * - 低优先班次等待超过 CLASS_STARVATION_MS 时会被提升到队首；前台请求排队时除外。
  */
 
-const REQUEST_CLASS_ORDER = ['critical', 'foreground', 'farm', 'friend', 'background'] as const;
+const REQUEST_CLASS_ORDER = ['critical', 'foreground', 'farm', 'ranch', 'friend', 'background'] as const;
 type RequestClass = typeof REQUEST_CLASS_ORDER[number];
 
 const CRITICAL_LANES = ['heartbeat', 'ace'] as const;
 type CriticalLane = typeof CRITICAL_LANES[number];
 
 /** 业务班次：会互相争抢在途预算的那几档（critical 与 background 都有独立规则）。 */
-const BUSINESS_CLASSES = ['foreground', 'farm', 'friend'] as const;
+const BUSINESS_CLASSES = ['foreground', 'farm', 'ranch', 'friend'] as const;
 
-/** 业务流量（前台 + 农场 + 好友）的总在途预算。 */
+/** 业务流量（前台 + 农场 + 牧场 + 好友）的总在途预算。 */
 const MAX_BUSINESS_IN_FLIGHT = 3;
 /** 非前台业务的在途上限：后台自动任务最多占一个业务槽位。 */
 const MAX_NON_FOREGROUND_BUSINESS_IN_FLIGHT = 1;
@@ -43,6 +45,7 @@ const MAX_IN_FLIGHT_BY_CLASS: Readonly<Record<RequestClass, number>> = {
     critical: 2,
     foreground: 3,
     farm: 1,
+    ranch: 1,
     friend: 1,
     background: 1,
 };
@@ -52,6 +55,7 @@ const MAX_QUEUED_BY_CLASS: Readonly<Record<RequestClass, number>> = {
     critical: 8,
     foreground: 60,
     farm: 40,
+    ranch: 30,
     friend: 30,
     background: 10,
 };
@@ -64,6 +68,7 @@ const REQUEST_CLASS_MARKER: Readonly<Record<RequestClass, string>> = {
     critical: '!',
     foreground: '',
     farm: '#',
+    ranch: '@',
     friend: '&',
     background: '~',
 };

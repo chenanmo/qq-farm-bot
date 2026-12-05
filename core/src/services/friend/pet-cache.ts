@@ -20,7 +20,6 @@ const {
     unmarkProtectDogVerified,
     isProtectDogVerified,
     getProtectDogVerifiedCount,
-    getProtectDogVerifiedGids,
     getProtectDogEntries,
     clearProtectDogCache,
     flushProtectDogCacheNow,
@@ -250,20 +249,21 @@ export function getFriendPetCacheEntries(): Array<{ gid: number; dogId: number; 
             verified: entry.dogId === PROTECT_DOG_ID,
         });
     }
-    return [...result.values()].sort((a, b) => a.gid - b.gid);
+    // 跨日缓存只保留护主犬好友；当日确认的其他宠物只是内部去重依据，不展示也不落进这份列表。
+    return [...result.values()].filter(entry => entry.verified).sort((a, b) => a.gid - b.gid);
 }
 
 export function clearFriendPetCache(): number {
     const store: Map<number, FriendDogEntry> = loadCache();
-    // 返回两份缓存的并集条数：只算当天缓存会漏掉跨日保留的护主犬。
-    const cleared: Set<number> = new Set(store.keys());
-    for (const gid of getProtectDogVerifiedGids()) cleared.add(gid);
+    // 面板上的「好友宠物缓存」只展示护主犬好友，清空数量必须与列表一致；
+    // 当日确认记录会一起清掉，保证之后重新同步。
+    const cleared: number = getProtectDogVerifiedCount();
     store.clear();
     lastFullSyncDate = '';
     petScheduler.clear('friend_pet_cache_flush');
     flushCache();
     clearProtectDogCache();
-    return cleared.size;
+    return cleared;
 }
 
 /**

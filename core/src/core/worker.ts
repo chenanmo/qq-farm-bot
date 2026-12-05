@@ -125,6 +125,10 @@ let nextStealRunAt: number = 0;
 const businessBackoffMs: Record<string, number> = { farm: 0, friend: 0, ranch: 0 };
 // 牧场单轮巡查兜底超时：超过则中止本轮并推进下次时间，避免全局自动任务锁被卡死
 const RANCH_PATROL_TIMEOUT_MS: number = 5 * 60 * 1000;
+// 牧场「网关完全空闲」闸门失败后的复查间隔，以及连续被挡多久后允许在健康连接上放行
+const RANCH_IDLE_RETRY_MS: number = 5 * 1000;
+const RANCH_IDLE_MAX_WAIT_MS: number = 5 * 60 * 1000;
+let ranchIdleBlockedSince: number = 0;
 let lastStatusHash: string = '';
 let lastStatusSentAt: number = 0;
 let onSellGain: ((deltaGold: any) => void) | null = null;
@@ -181,20 +185,33 @@ function runRanchRoutine(detached = false): Promise<void> {
         // 排队期间农场/好友可能已到期或仍在跑，拿到锁后重新判断；让路时推进
         // 牧场下一次巡查时间，避免前端一直显示「巡查中」且调度器空转。
         if (farmTaskRunning || friendTaskRunning || Date.now() >= Math.min(nextFarmRunAt, nextFriendRunAt)) {
+            ranchIdleBlockedSince = 0;
             ranchAutomation.deferPatrol(30_000);
             return;
         }
         const deferMs = nextBusinessTickDeferMs('ranch');
         if (deferMs > 0) {
+            ranchIdleBlockedSince = 0;
             ranchDeferredUntil = Date.now() + deferMs;
             ranchAutomation.deferPatrol(deferMs);
             return;
         }
-        if (!isGatewayIdleForLowPriority(getGatewayLoad())) {
-            ranchDeferredUntil = Date.now() + 1000;
-            ranchAutomation.deferPatrol(1000);
-            return;
+        const load = getGatewayLoad();
+        if (!isGatewayIdleForLowPriority(load)) {
+            if (!ranchIdleBlockedSince) ranchIdleBlockedSince = Date.now();
+            const starved = Date.now() - ranchIdleBlockedSince >= RANCH_IDLE_MAX_WAIT_MS;
+            // 好友巡查、宠物同步等请求会让网关长期不「完全空闲」。连续被挡超过上限后，
+            // 只要连接本身健康就放行本轮，避免牧场巡查永远等不到空闲窗口。
+            if (!starved || !isGatewayHealthyForBusiness(load)) {
+                ranchDeferredUntil = Date.now() + RANCH_IDLE_RETRY_MS;
+                ranchAutomation.deferPatrol(RANCH_IDLE_RETRY_MS);
+                return;
+            }
+            logWarn('牧场', '网关长期不空闲，已等待超过上限，本轮放行巡查', {
+                module: 'ranch', event: 'ranch_automation', result: 'starvation_escape',
+            });
         }
+        ranchIdleBlockedSince = 0;
         const state = ranchAutomation.getRoutineState();
         if (state.doneToday || Date.now() < state.nextCheckAt) return;
 
@@ -203,7 +220,7 @@ function runRanchRoutine(detached = false): Promise<void> {
         let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
         try {
             await Promise.race([
-                runWithRequestClass('friend', () => ranchAutomation.run({
+                runWithRequestClass('ranch', () => ranchAutomation.run({
                     farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt),
                     canContinue: () => loginReady && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
                 })),
@@ -385,6 +402,8 @@ async function runFarmTick(auto: any): Promise<void> {
     const farmDeferMs = nextBusinessTickDeferMs('farm');
     if (farmDeferMs > 0) {
         nextFarmRunAt = Date.now() + farmDeferMs;
+        // 网关退避时也算「首轮尝试过」，否则牧场会被 initialFarmCheckDone 永久挡住。
+        initialFarmCheckDone = true;
         return;
     }
     farmTaskRunning = true;
@@ -434,6 +453,8 @@ async function runFriendTick(auto: any): Promise<void> {
         if (auto.friend_help) nextHelpRunAt = Math.max(nextHelpRunAt, retryAt);
         if (auto.friend_steal) nextStealRunAt = Math.max(nextStealRunAt, retryAt);
         nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt);
+        // 网关退避时也算「首轮尝试过」，否则牧场会被 initialFriendCheckDone 永久挡住。
+        initialFriendCheckDone = true;
         return;
     }
 
@@ -583,7 +604,8 @@ function runRareShopTick(): Promise<void> {
         checkRareShopTick,
     } = require('../services/rare-shop-auto');
     if (!isRareShopAutomationEnabled(getAutomation())) return Promise.resolve();
-    return checkRareShopTick().then((result: any) => {
+    // 稀有商店自动刷新/购买是低频后台任务，降到最低班次。
+    return runWithRequestClass('background', () => checkRareShopTick()).then((result: any) => {
         if (result.notifications?.length) {
             sendToMaster({ type: 'push_notify', candidates: result.notifications });
         }
@@ -646,7 +668,8 @@ function startBadNightScheduler(): void {
 function runPetDogSwitchTick(): Promise<void> {
     if (!loginReady) return Promise.resolve();
     const { runPetDogSwitch } = require('../services/pet-dog-switch');
-    return runExclusiveAutomationTask('pet_dog_switch', () => runPetDogSwitch())
+    // 宠物自动切换是低频后台任务，降到最低班次。
+    return runExclusiveAutomationTask('pet_dog_switch', () => runWithRequestClass('background', () => runPetDogSwitch()))
         .then(() => undefined)
         .catch(() => null);
 }
@@ -675,7 +698,8 @@ function runMysteryShopTick(): Promise<void> {
         checkMysteryShopTick,
     } = require('../services/mystery-shop-auto');
     if (!isMysteryShopWatchEnabled(getAutomation())) return Promise.resolve();
-    return checkMysteryShopTick().then((result: any) => {
+    // 商店自动购买是低频后台任务，降到最低班次，不和农场/好友巡查抢网关。
+    return runWithRequestClass('background', () => checkMysteryShopTick()).then((result: any) => {
         if (result.notifications?.length) {
             sendToMaster({ type: 'push_notify', candidates: result.notifications });
         }
@@ -1138,6 +1162,12 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'syncFriendPets':
                     result = await require('../services/friend').runManualFriendPetSync();
+                    break;
+                case 'stopFriendPetSync':
+                    result = require('../services/friend').stopFriendPetSyncForToday();
+                    break;
+                case 'getFriendPetSyncStatus':
+                    result = require('../services/friend').getFriendPetSyncStatus();
                     break;
                 case 'getFriendPetCache':
                     result = require('../services/friend').getFriendPetCacheEntries();

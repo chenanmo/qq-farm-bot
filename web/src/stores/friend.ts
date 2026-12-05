@@ -112,6 +112,9 @@ export const useFriendStore = defineStore('friend', () => {
     loading.value = false
     friendsListState.value = 'unloaded'
     friendsError.value = ''
+    petSyncStatusSequence++
+    petSyncStoppedToday.value = false
+    petSyncStatusLoading.value = false
   }, { flush: 'sync' })
   const friendLands = ref<Record<string, any[]>>({})
   const friendLandsLoading = ref<Record<string, boolean>>({})
@@ -122,6 +125,9 @@ export const useFriendStore = defineStore('friend', () => {
   const interactRecords = ref<any[]>([])
   const interactLoading = ref(false)
   const interactError = ref('')
+  const petSyncStoppedToday = ref(false)
+  const petSyncStatusLoading = ref(false)
+  let petSyncStatusSequence = 0
   const interactionItems = ref<FriendInteractionItemDto[]>([])
   const interactionItemsLoading = ref(false)
   const interactionItemsError = ref('')
@@ -369,6 +375,40 @@ export const useFriendStore = defineStore('friend', () => {
     if (!accountId || accountId !== accountStore.currentAccountId) return null
     const res = await api.post('/api/friends/pet-sync', {}, { headers: { 'x-account-id': accountId } })
     if (!res.data?.ok) throw new Error(getApiErrorMessage(res.data, '好友宠物同步失败'))
+    return res.data.data
+  }
+
+  async function fetchFriendPetSyncStatus(accountId: string) {
+    if (!accountId || accountId !== accountStore.currentAccountId) return null
+    const sequence = ++petSyncStatusSequence
+    petSyncStatusLoading.value = true
+    try {
+      const res = await api.get('/api/friends/pet-sync/status', {
+        headers: { 'x-account-id': accountId },
+        skipErrorToast: true,
+      } as any)
+      if (sequence !== petSyncStatusSequence)
+        return null
+      if (!res.data?.ok)
+        throw new Error(getApiErrorMessage(res.data, '读取好友宠物同步状态失败'))
+      petSyncStoppedToday.value = !!res.data.data?.stoppedToday
+      return res.data.data
+    }
+    catch {
+      return null
+    }
+    finally {
+      if (sequence === petSyncStatusSequence)
+        petSyncStatusLoading.value = false
+    }
+  }
+
+  async function stopFriendPetSync(accountId: string) {
+    if (!accountId || accountId !== accountStore.currentAccountId) return null
+    const res = await api.post('/api/friends/pet-sync/stop', {}, { headers: { 'x-account-id': accountId } })
+    if (!res.data?.ok) throw new Error(getApiErrorMessage(res.data, '停止好友宠物同步失败'))
+    if (res.data.data?.stopped)
+      petSyncStoppedToday.value = true
     return res.data.data
   }
 
@@ -818,6 +858,10 @@ export const useFriendStore = defineStore('friend', () => {
     knownFriendSettingsSaving,
     fetchFriends,
     syncFriendPets,
+    fetchFriendPetSyncStatus,
+    stopFriendPetSync,
+    petSyncStoppedToday,
+    petSyncStatusLoading,
     getFriendPetCache,
     clearFriendPetCache,
     fetchFriendsCache,

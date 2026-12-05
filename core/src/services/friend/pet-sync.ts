@@ -23,6 +23,8 @@ const { runWithRequestClass } = require('../../utils/request-context');
 const { toNum, log, logWarn, sleep, getSystemDateKey } = require('../../utils/utils');
 const { createScheduler } = require('../scheduler');
 const { runExclusiveAutomationTask } = require('../automation-lock');
+const { getDataFile } = require('../../config/runtime-paths');
+const { readJsonFile, writeJsonFileAtomic } = require('../json-db');
 const { getAllFriends, enterFriendFarm, leaveFriendFarm } = require('./api');
 const { canScanFriend, extractReplyFriends, getInvalidKnownFriendGidSet } = require('./gid-manager');
 const {
@@ -85,6 +87,51 @@ let pacingDateKey: string = '';
 // 轮次链是否还在跑，停表之后不再自我续期
 let syncTimerActive: boolean = false;
 let syncGeneration = 0;
+// 今日停止后驻留的跨日恢复检查（每 5 分钟确认一次日期是否已翻篇）
+let resumeCheckActive: boolean = false;
+// 用户手动「今日停止」：只对当天生效，次日 0 点后或重新登录时自动恢复。
+const STOP_STATE_FILE_PREFIX: string = 'friend-pet-sync';
+const STOP_RESUME_CHECK_MS: number = 5 * 60 * 1000;
+let stoppedDateKey: string = '';
+let stopStateLoaded: boolean = false;
+
+function getStopStateFile(): string {
+    const crypto = require('node:crypto');
+    const accountId: string = String(process.env.FARM_ACCOUNT_ID || 'default');
+    const token: string = crypto.createHash('sha256').update(accountId, 'utf8').digest('hex');
+    return getDataFile(`${STOP_STATE_FILE_PREFIX}-${token}.json`);
+}
+
+function loadStopState(): void {
+    if (stopStateLoaded) return;
+    stopStateLoaded = true;
+    try {
+        const state: any = readJsonFile(getStopStateFile(), () => ({}));
+        stoppedDateKey = String(state?.stoppedDateKey || '');
+    } catch {
+        stoppedDateKey = '';
+    }
+}
+
+function persistStopState(): void {
+    try {
+        writeJsonFileAtomic(getStopStateFile(), { stoppedDateKey });
+    } catch (e: any) {
+        logWarn('好友', `保存好友宠物同步停止状态失败: ${e.message}`, {
+            module: 'friend', event: '好友宠物同步', result: 'error',
+        });
+    }
+}
+
+/** 今天是否被用户手动停止；跨日后自动视为恢复。 */
+export function isFriendPetSyncStoppedToday(): boolean {
+    loadStopState();
+    if (!stoppedDateKey) return false;
+    if (stoppedDateKey === getSystemDateKey()) return true;
+    stoppedDateKey = '';
+    persistStopState();
+    return false;
+}
 
 export interface FriendPetSyncResult {
     outcome: 'skipped' | 'fresh' | 'synced' | 'deferred' | 'error';
@@ -128,6 +175,7 @@ function describeDeferReason(reason: string): string {
     if (reason === 'friend_task_busy') return '好友巡查占用';
     if (reason === 'switch_off') return '开关已关闭';
     if (reason === 'partial_list') return '好友详情暂未齐全';
+    if (reason === 'stopped_today') return '今日已手动停止';
     return reason || '未知';
 }
 
@@ -237,6 +285,7 @@ export function runFriendPetSync(): Promise<FriendPetSyncResult> {
 
 export function runManualFriendPetSync(): Promise<FriendPetSyncResult> {
     if (syncRunning) return Promise.resolve({ outcome: 'skipped', reason: 'running' });
+    if (isFriendPetSyncStoppedToday()) return Promise.resolve({ outcome: 'skipped', reason: 'stopped_today' });
     // Explicit user sync starts a fresh pass even if the automatic daily pass completed.
     const { resetFullSyncDone } = require('./pet-cache');
     resetFullSyncDone();
@@ -245,6 +294,8 @@ export function runManualFriendPetSync(): Promise<FriendPetSyncResult> {
 
 async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResult> {
     if (syncRunning) return { outcome: 'skipped', reason: 'running' };
+    // 今天被手动停止：自动轮次和手动补跑都不再执行，次日恢复
+    if (isFriendPetSyncStoppedToday()) return { outcome: 'skipped', reason: 'stopped_today' };
     const generation = syncGeneration;
 
     const gate: { enabled: boolean; reason: string } = manual ? { enabled: true, reason: '' } : isSyncEnabled();
@@ -300,8 +351,19 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
         // 一轮只探配额内的这几位，剩下的等下一轮——瞬时突发量越小越不容易踩到服务端限制
         const targets: Array<{ gid: number; name: string }> = pending.slice(0, roundQuota);
 
-        log('好友', `开始同步好友宠物，本轮 ${targets.length} 位，待确认共 ${pending.length} 位`, {
-            module: 'friend', event: '好友宠物同步', result: 'start', pending: pending.length, round: targets.length, quota: roundQuota,
+        // 启动日志：总数来自本次好友总表；护主犬结论来自跨日缓存，已经从待确认里剔除。
+        const friendGids: Set<number> = new Set();
+        for (const friend of roster.friends) {
+            const gid: number = toNum(friend && friend.gid);
+            if (gid > 0 && gid !== myGid) friendGids.add(gid);
+        }
+        let cachedProtect: number = 0;
+        for (const gid of friendGids) {
+            if (isProtectDogVerified(gid)) cachedProtect += 1;
+        }
+
+        log('好友', `开始同步好友宠物，总共有好友 ${friendGids.size} 位，已从缓存确认护主犬 ${cachedProtect} 位，本轮 ${targets.length} 位，待确认共 ${pending.length} 位`, {
+            module: 'friend', event: '好友宠物同步', result: 'start', totalFriends: friendGids.size, cachedProtect, pending: pending.length, round: targets.length, quota: roundQuota,
         });
 
         let checked: number = 0;
@@ -448,6 +510,11 @@ function scheduleNextSyncRound(delayMs: number): void {
 
 export function startFriendPetSyncTimer(): void {
     stopFriendPetSyncTimer();
+    // 用户今天手动停止过：只挂一个跨日恢复检查，不再排自动轮次
+    if (isFriendPetSyncStoppedToday()) {
+        scheduleStopResumeCheck();
+        return;
+    }
     syncTimerActive = true;
     scheduleNextSyncRound(SYNC_STARTUP_DELAY_MS);
 }
@@ -455,12 +522,62 @@ export function startFriendPetSyncTimer(): void {
 export function stopFriendPetSyncTimer(): void {
     syncGeneration++;
     syncTimerActive = false;
+    resumeCheckActive = false;
     petSyncScheduler.clearAll();
     // 掉线重连后重新开始，不把上一条连接的冷却和退避带过来
     syncBlockedUntil = 0;
     roundQuota = SYNC_MAX_PER_ROUND_BASE;
     quotaRampLocked = false;
     pacingDateKey = '';
+}
+
+/**
+ * 用户手动停止今天的自动同步。
+ *
+ * 只对当天生效：停止状态下自动轮次与手动补跑都直接跳过，正在跑的那一轮会在下一个
+ * 检查点退出（generation 变化），不会等整轮跑完。次日 0 点后，驻留的恢复检查或
+ * 重新登录时的 startFriendPetSyncTimer 会自动清掉停止标记并恢复同步。
+ */
+export function stopFriendPetSyncForToday(): { stopped: boolean; date: string; wasRunning: boolean } {
+    const wasRunning: boolean = syncRunning;
+    stoppedDateKey = getSystemDateKey();
+    persistStopState();
+    syncGeneration++;
+    syncTimerActive = false;
+    resumeCheckActive = false;
+    petSyncScheduler.clearAll();
+    syncBlockedUntil = 0;
+    roundQuota = SYNC_MAX_PER_ROUND_BASE;
+    quotaRampLocked = false;
+    pacingDateKey = '';
+    log('好友', '好友宠物同步已手动停止，今日不再自动同步，次日自动恢复', {
+        module: 'friend', event: '好友宠物同步', result: 'skipped', reason: 'stopped_today', wasRunning,
+    });
+    scheduleStopResumeCheck();
+    return { stopped: true, date: stoppedDateKey, wasRunning };
+}
+
+export function getFriendPetSyncStatus(): any {
+    const stoppedToday: boolean = isFriendPetSyncStoppedToday();
+    return {
+        running: syncRunning,
+        stoppedToday,
+        stoppedDateKey: stoppedToday ? stoppedDateKey : '',
+        date: getSystemDateKey(),
+    };
+}
+
+function scheduleStopResumeCheck(): void {
+    if (resumeCheckActive) return;
+    resumeCheckActive = true;
+    petSyncScheduler.setTimeoutTask('friend_pet_sync_resume_check', STOP_RESUME_CHECK_MS, () => {
+        resumeCheckActive = false;
+        if (!isFriendPetSyncStoppedToday()) {
+            startFriendPetSyncTimer();
+            return;
+        }
+        scheduleStopResumeCheck();
+    });
 }
 
 export function isFriendPetSyncRunning(): boolean {

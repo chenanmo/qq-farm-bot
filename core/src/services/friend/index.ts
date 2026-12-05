@@ -22,10 +22,13 @@ export {
 } from './pet-cache';
 
 export {
+    getFriendPetSyncStatus,
     isFriendPetSyncRunning,
+    isFriendPetSyncStoppedToday,
     runFriendPetSync,
     runManualFriendPetSync,
     startFriendPetSyncTimer,
+    stopFriendPetSyncForToday,
     stopFriendPetSyncTimer,
 } from './pet-sync';
 

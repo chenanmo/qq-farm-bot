@@ -127,6 +127,8 @@ function createDataProvider(options: DataProviderOptions) {
         operateSolarCalendar: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateSolarCalendar', action, input),
         getFriends: (accountRef: string, forceSync = false, withStatus = false) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriends', forceSync, true, withStatus),
         syncFriendPets: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'syncFriendPets'),
+        stopFriendPetSync: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'stopFriendPetSync'),
+        getFriendPetSyncStatus: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriendPetSyncStatus'),
         getFriendPetCache: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriendPetCache'),
         clearFriendPetCache: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearFriendPetCache'),
         getFriendsCache: (accountRef: string, withStatus = false) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriendsCache', withStatus),

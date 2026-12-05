@@ -69,25 +69,30 @@ test('前台至少保留两个业务槽位，后台定时任务抢不走', () =>
     assert.equal(selectDispatchIndex(queue, full, 1_000_000), -1);
 });
 
-test('业务班次按 前台 > 自己农场 > 好友农场 排序，同班次 FIFO', () => {
+test('业务班次按 前台 > 自己农场 > 牧场 > 好友农场 排序，同班次 FIFO', () => {
     const queue = [
         queued('friend', { methodName: 'friendA' }),
+        queued('ranch', { methodName: 'ranchA' }),
         queued('farm', { methodName: 'farmA' }),
         queued('foreground', { methodName: 'panel' }),
         queued('farm', { methodName: 'farmB' }),
     ];
     // 前台请求排在队尾也先走
-    assert.equal(selectDispatchIndex(queue, [], 1_000_000), 2);
-    // 前台已发完（不在队列里）时轮到自己农场，同班次内取更早入队的 farmA
+    assert.equal(selectDispatchIndex(queue, [], 1_000_000), 3);
+    // 前台已发完时轮到自己农场，同班次内取更早入队的 farm
     const withoutForeground = queue.filter(item => item.requestClass !== 'foreground');
-    assert.equal(selectDispatchIndex(withoutForeground, [{ requestClass: 'foreground' }], 1_000_000), 1);
-    // 自己农场还有活要干时，好友农场就得等（饿死保护会在 4 秒后把它提上来）
+    assert.equal(selectDispatchIndex(withoutForeground, [{ requestClass: 'foreground' }], 1_000_000), 2);
+    // 农场之后轮到牧场，牧场排在好友之前
+    const withoutFarm = withoutForeground.filter(item => item.requestClass !== 'farm');
+    assert.equal(selectDispatchIndex(withoutFarm, [{ requestClass: 'foreground' }], 1_000_000), 1);
+    // 自己农场还有活要干时，牧场和好友都得等（饿死保护会在 4 秒后提上来）
     assert.equal(
         selectDispatchIndex(withoutForeground, [{ requestClass: 'farm' }, { requestClass: 'farm' }], 1_000_000),
         -1,
     );
-    // 后台业务总在途上限为 1，好友要等农场请求返回
-    assert.equal(selectDispatchIndex([queued('friend')], [{ requestClass: 'farm' }], 1_000_000), -1);
+    // 后台业务总在途上限为 1，牧场/好友要等农场请求返回
+    assert.equal(selectDispatchIndex([queued('ranch')], [{ requestClass: 'farm' }], 1_000_000), -1);
+    assert.equal(selectDispatchIndex([queued('ranch')], [], 1_000_000), 0);
     assert.equal(selectDispatchIndex([queued('friend')], [], 1_000_000), 0);
 });
 
@@ -137,6 +142,7 @@ test('压力日志标记能区分心跳/ACE 与各业务班次', () => {
     assert.equal(describeRequestClassMarker({ requestClass: 'critical' }), '!');
     assert.equal(describeRequestClassMarker({ requestClass: 'foreground' }), '');
     assert.equal(describeRequestClassMarker({ requestClass: 'farm' }), '#');
+    assert.equal(describeRequestClassMarker({ requestClass: 'ranch' }), '@');
     assert.equal(describeRequestClassMarker({ requestClass: 'friend' }), '&');
     assert.equal(describeRequestClassMarker({ requestClass: 'background' }), '~');
 });
