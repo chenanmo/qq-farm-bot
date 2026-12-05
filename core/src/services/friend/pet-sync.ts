@@ -75,6 +75,9 @@ const SYNC_FAST_INTERVAL_MS: number = 3 * 60 * 1000;
 const SYNC_CONTENTION_RETRY_MS: number = 60 * 1000;
 // 不参与登录关键路径：登录序列（每日礼包 → 任务 → 神秘商店）串行跑完之后再排
 const SYNC_STARTUP_DELAY_MS: number = 90 * 1000;
+// 单轮硬超时：配额封顶 25 位、每位最多 2 个 20 秒超时的 RPC，正常远低于这个上限。
+// 超过说明某个等待没有收敛，强制结束本轮并让轮次链继续。
+const SYNC_ROUND_TIMEOUT_MS: number = 15 * 60 * 1000;
 
 const petSyncScheduler: any = createScheduler('friend-pet-sync');
 let syncRunning: boolean = false;
@@ -87,6 +90,8 @@ let pacingDateKey: string = '';
 // 轮次链是否还在跑，停表之后不再自我续期
 let syncTimerActive: boolean = false;
 let syncGeneration = 0;
+// 单轮标识：硬超时后递增，旧轮次在下一个检查点退出，且不会误清新轮次的 syncRunning。
+let roundRunToken = 0;
 // 今日停止后驻留的跨日恢复检查（每 5 分钟确认一次日期是否已翻篇）
 let resumeCheckActive: boolean = false;
 // 用户手动「今日停止」：只对当天生效，次日 0 点后或重新登录时自动恢复。
@@ -176,6 +181,7 @@ function describeDeferReason(reason: string): string {
     if (reason === 'switch_off') return '开关已关闭';
     if (reason === 'partial_list') return '好友详情暂未齐全';
     if (reason === 'stopped_today') return '今日已手动停止';
+    if (reason === 'round_timeout') return '本轮超时中止';
     return reason || '未知';
 }
 
@@ -317,22 +323,38 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
         quotaRampLocked = false;
     }
 
+    const runToken = ++roundRunToken;
+    const isRoundActive = (): boolean => generation === syncGeneration && runToken === roundRunToken;
+    const interruptedResult = (): FriendPetSyncResult => ({
+        outcome: 'skipped',
+        reason: generation !== syncGeneration ? 'session_changed' : 'round_timeout',
+    });
     syncRunning = true;
+    // 单轮看门狗：正常一轮最多十几分钟；超时后放开 syncRunning，让轮次链继续，
+    // 旧轮次会在下一个 friend/generation 检查点退出。
+    const watchdogTimer = setTimeout(() => {
+        if (runToken !== roundRunToken) return;
+        roundRunToken += 1;
+        syncRunning = false;
+        logWarn('好友', `好友宠物同步单轮超过 ${Math.round(SYNC_ROUND_TIMEOUT_MS / 60_000)} 分钟，强制结束本轮`, {
+            module: 'friend', event: '好友宠物同步', result: 'timeout', reason: 'round_timeout',
+        });
+    }, SYNC_ROUND_TIMEOUT_MS);
     try {
         if (schedulerRef().isFriendCheckRunning()) return { outcome: 'deferred', reason: 'friend_task_busy' };
         // 好友列表也是后台请求：网关正忙的时候连它都不该排队
         if (!await waitForGatewayIdle(GATEWAY_IDLE_WAIT_MAX_MS)) {
             return { outcome: 'deferred', reason: classifyGatewayDefer() };
         }
-        if (generation !== syncGeneration) return { outcome: 'skipped', reason: 'session_changed' };
+        if (!isRoundActive()) return interruptedResult();
         // 这里只需要 GID 和名称，复用农场巡查的名单，不为宠物同步重读几百位好友详情。
         let roster = visitStrategyRef().getFreshConfirmedFriends();
         if (!roster) {
             const reply: any = await runExclusiveAutomationTask('friend_pet_list', () => {
-                if (generation !== syncGeneration || schedulerRef().isFriendCheckRunning()) return null;
+                if (!isRoundActive() || schedulerRef().isFriendCheckRunning()) return null;
                 return getAllFriends(false, 'low');
             });
-            if (generation !== syncGeneration) return { outcome: 'skipped', reason: 'session_changed' };
+            if (!isRoundActive()) return interruptedResult();
             if (!reply) return { outcome: 'deferred', reason: 'friend_task_busy' };
             visitStrategyRef().cacheFriendsListFromReply(reply);
             roster = { friends: extractReplyFriends(reply), partial: !!reply.partial };
@@ -376,7 +398,7 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
             let yielded: boolean = false;
 
             for (const friend of batch) {
-                if (generation !== syncGeneration) return { outcome: 'skipped', reason: 'session_changed' };
+                if (!isRoundActive()) return interruptedResult();
                 if (!isSyncEnabled().enabled) {
                     deferred = pending.length - checked - failed;
                     deferReason = 'switch_off';
@@ -401,7 +423,7 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
                 }
                 // 只对 Enter/Leave 这一对操作持锁，等待和批次间隔留给农场巡查。
                 const outcome: ProbeOutcome | 'friend_task_busy' | 'switch_off' | 'skipped' = await runExclusiveAutomationTask('friend_pet_visit', async () => {
-                    if (generation !== syncGeneration || !isSyncEnabled().enabled || !getUserState().gid) return 'switch_off';
+                    if (!isRoundActive() || !isSyncEnabled().enabled || !getUserState().gid) return 'switch_off';
                     if (schedulerRef().isFriendCheckRunning()) return 'friend_task_busy';
                     if (!isGatewayHealthyForBusiness(getGatewayLoad())) return 'yield';
                     if (!canScanFriend(friend.gid)) return 'skipped';
@@ -445,7 +467,7 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
         }
 
         // 只有真正跑完才标记当日完成，否则下一次定时检查继续补剩下的
-        if (generation !== syncGeneration) return { outcome: 'skipped', reason: 'session_changed' };
+        if (!isRoundActive()) return interruptedResult();
         if (!deferReason && roster.partial) deferReason = 'partial_list';
         if (!deferReason) markFullSyncDone();
 
@@ -481,7 +503,9 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
         });
         return { outcome: 'error', reason: e.message };
     } finally {
-        syncRunning = false;
+        clearTimeout(watchdogTimer);
+        // 超时后已经由看门狗放开 syncRunning，并可能启动了新一轮；旧轮次不能误清新轮的标志。
+        if (runToken === roundRunToken) syncRunning = false;
     }
 }
 

@@ -129,6 +129,16 @@ const RANCH_PATROL_TIMEOUT_MS: number = 5 * 60 * 1000;
 const RANCH_IDLE_RETRY_MS: number = 5 * 1000;
 const RANCH_IDLE_MAX_WAIT_MS: number = 5 * 60 * 1000;
 let ranchIdleBlockedSince: number = 0;
+// 后台任务卡死兜底：超过这些时长仍未结束就释放任务标志，让调度器继续排下一轮。
+// 农场任务正常在秒级完成；好友巡查包含访问间隔，给足一小时。
+const FARM_TASK_STUCK_MS: number = 15 * 60 * 1000;
+const FRIEND_TASK_STUCK_MS: number = 60 * 60 * 1000;
+const RANCH_RUN_STUCK_MS: number = 15 * 60 * 1000;
+let farmTaskStartedAt: number = 0;
+let friendTaskStartedAt: number = 0;
+let activeRanchRun: Promise<void> | null = null;
+let activeRanchStartedAt: number = 0;
+let ranchRunToken: number = 0;
 let lastStatusHash: string = '';
 let lastStatusSentAt: number = 0;
 let onSellGain: ((deltaGold: any) => void) | null = null;
@@ -148,7 +158,7 @@ let ranchDeferredUntil = 0;
 
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
-    if (!unifiedSchedulerRunning || ranchRoutineQueued || farmTaskRunning || friendTaskRunning
+    if (!unifiedSchedulerRunning || ranchRoutineQueued || activeRanchRun || farmTaskRunning || friendTaskRunning
         || !initialFarmCheckDone || !initialFriendCheckDone) return Infinity;
     const state = ranchAutomation.getRoutineState();
     return Math.max(state.nextCheckAt, ranchDeferredUntil);
@@ -217,13 +227,27 @@ function runRanchRoutine(detached = false): Promise<void> {
 
         // 单轮巡查兜底超时：防止某个 RPC 挂起把自动任务全局锁卡死，
         // 超时后本轮中止、推进下次时间，真正的连接状态由底层请求超时兜底。
+        const token = ++ranchRunToken;
+        const runPromise = runWithRequestClass('ranch', () => ranchAutomation.run({
+            farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt),
+            canContinue: () => loginReady && generation === runtimeGeneration
+                && token === ranchRunToken && isGatewayHealthyForBusiness(getGatewayLoad()),
+        }));
+        activeRanchRun = runPromise;
+        activeRanchStartedAt = Date.now();
+        // 超时只是让全局锁继续流转，底层的 run 可能还在收尾；它真正结束后再唤醒下一轮。
+        runPromise.catch(() => null).finally(() => {
+            if (activeRanchRun === runPromise) {
+                activeRanchRun = null;
+                activeRanchStartedAt = 0;
+                if (loginReady) scheduleUnifiedNextTick();
+            }
+        });
+
         let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
         try {
             await Promise.race([
-                runWithRequestClass('ranch', () => ranchAutomation.run({
-                    farmDeadline: () => Math.min(nextFarmRunAt, friendTaskRunning ? Date.now() : nextFriendRunAt),
-                    canContinue: () => loginReady && generation === runtimeGeneration && isGatewayHealthyForBusiness(getGatewayLoad()),
-                })),
+                runPromise,
                 new Promise<never>((_, reject) => {
                     timeoutTimer = setTimeout(() => {
                         reject(Object.assign(new Error('牧场巡查超时，本轮中止'), { code: 'RANCH_PATROL_TIMEOUT' }));
@@ -232,6 +256,12 @@ function runRanchRoutine(detached = false): Promise<void> {
             ]);
         } catch (error: any) {
             if (error?.code === 'RANCH_PATROL_TIMEOUT') {
+                // 让旧一轮在下一个检查点退出，同时允许后续轮次重新开始。
+                ranchRunToken += 1;
+                if (activeRanchRun === runPromise) {
+                    activeRanchRun = null;
+                    activeRanchStartedAt = 0;
+                }
                 ranchAutomation.deferPatrol(RANCH_PATROL_TIMEOUT_MS);
                 logWarn('牧场', '牧场巡查超时，本轮中止并退避', {
                     module: 'ranch', event: 'ranch_automation', result: 'timeout',
@@ -407,6 +437,7 @@ async function runFarmTick(auto: any): Promise<void> {
         return;
     }
     farmTaskRunning = true;
+    farmTaskStartedAt = Date.now();
     const farmMs = randomIntervalMs(
         CONFIG.farmCheckIntervalMin || CONFIG.farmCheckInterval || 2000,
         CONFIG.farmCheckIntervalMax || CONFIG.farmCheckInterval || 2000
@@ -424,6 +455,7 @@ async function runFarmTick(auto: any): Promise<void> {
     } finally {
         nextFarmRunAt = Date.now() + farmMs;
         farmTaskRunning = false;
+        farmTaskStartedAt = 0;
         initialFarmCheckDone = true;
     }
 }
@@ -459,6 +491,7 @@ async function runFriendTick(auto: any): Promise<void> {
     }
 
     friendTaskRunning = true;
+    friendTaskStartedAt = Date.now();
     try {
         // 各自动行为分别计时；checkFriends 仍负责黑名单、经验上限和每日配额。
         await runWithRequestClass('friend', async () => {
@@ -478,6 +511,7 @@ async function runFriendTick(auto: any): Promise<void> {
         if (generation === runtimeGeneration) {
             nextFriendRunAt = Math.min(nextHelpRunAt, nextStealRunAt);
             friendTaskRunning = false;
+            friendTaskStartedAt = 0;
             initialFriendCheckDone = true;
             scheduleUnifiedNextTick();
         }
@@ -545,7 +579,69 @@ function stopUnifiedScheduler(): void {
     unifiedSchedulerRunning = false;
     farmTaskRunning = false;
     friendTaskRunning = false;
+    farmTaskStartedAt = 0;
+    friendTaskStartedAt = 0;
+    // 断开后旧牧场轮次不应该再继续操作设施；token 变化会让它在下一个检查点退出。
+    ranchRunToken += 1;
+    activeRanchRun = null;
+    activeRanchStartedAt = 0;
     workerScheduler.clear('unified_next_tick');
+}
+
+/**
+ * 后台任务卡死兜底。
+ *
+ * 单个 RPC 有 20 秒超时、全局锁也有硬超时，但任务标志本身不会因为锁被释放而自动复位。
+ * 如果某个 tick 在超时后仍然没有走到 finally，farmTaskRunning/friendTaskRunning 会
+ * 让调度器永远跳过这一类任务，牧场也会被排到 Infinity。这里按「任务总时长」兜底：
+ * 超时后释放标志并重新排程，真正的旧任务会由 checkFarm 的重入保护和好友巡查自身的
+ * isCheckingFriends 标志挡住，不会并发执行第二轮。
+ */
+function recoverStuckBusinessTasks(): void {
+    const now = Date.now();
+    const minutes = (ms: number): string => `${Math.round(ms / 60_000)} 分钟`;
+
+    if (farmTaskRunning && farmTaskStartedAt > 0 && now - farmTaskStartedAt >= FARM_TASK_STUCK_MS) {
+        const durationMs = now - farmTaskStartedAt;
+        logWarn('系统', `农场定时任务超过 ${minutes(FARM_TASK_STUCK_MS)} 未结束，强制释放任务标志`, {
+            module: 'system', event: '后台任务看门狗', result: 'recover', task: 'farm', durationMs,
+        });
+        farmTaskRunning = false;
+        farmTaskStartedAt = 0;
+        nextFarmRunAt = now + 30_000;
+        initialFarmCheckDone = true;
+        scheduleUnifiedNextTick();
+    }
+
+    if (friendTaskRunning && friendTaskStartedAt > 0 && now - friendTaskStartedAt >= FRIEND_TASK_STUCK_MS) {
+        const durationMs = now - friendTaskStartedAt;
+        logWarn('系统', `好友定时任务超过 ${minutes(FRIEND_TASK_STUCK_MS)} 未结束，强制释放任务标志`, {
+            module: 'system', event: '后台任务看门狗', result: 'recover', task: 'friend', durationMs,
+        });
+        friendTaskRunning = false;
+        friendTaskStartedAt = 0;
+        nextHelpRunAt = now + 30_000;
+        nextStealRunAt = now + 30_000;
+        nextFriendRunAt = now + 30_000;
+        initialFriendCheckDone = true;
+        scheduleUnifiedNextTick();
+    }
+
+    if (activeRanchRun && activeRanchStartedAt > 0 && now - activeRanchStartedAt >= RANCH_RUN_STUCK_MS) {
+        const durationMs = now - activeRanchStartedAt;
+        logWarn('系统', `牧场巡查超过 ${minutes(RANCH_RUN_STUCK_MS)} 未结束，强制释放并重新排程`, {
+            module: 'ranch', event: '后台任务看门狗', result: 'recover', task: 'ranch', durationMs,
+        });
+        ranchRunToken += 1;
+        activeRanchRun = null;
+        activeRanchStartedAt = 0;
+        ranchAutomation.deferPatrol(30_000);
+        scheduleUnifiedNextTick();
+    }
+}
+
+function startBusinessTaskWatchdog(): void {
+    workerScheduler.setIntervalTask('business_task_watchdog', 60_000, recoverStuckBusinessTasks, { preventOverlap: false });
 }
 
 function stopMysteryShopTimer(): void {
@@ -591,6 +687,8 @@ async function runStartupSequence(canContinue: () => boolean = () => loginReady)
 }
 
 const RARE_SHOP_CHECK_PHASE_MS = 7 * 60 * 1000;
+// 凌晨捣乱单轮兜底：模块内部有 running 标志，即使旧轮次被判定超时也会自己退出。
+const BAD_NIGHT_ROUND_TIMEOUT_MS = 30 * 60 * 1000;
 
 function stopRareShopTimer(): void {
     workerScheduler.clear('rare_shop_interval');
@@ -628,6 +726,7 @@ function startBusinessLoops(): void {
     startFarmCheckLoop({ externalScheduler: true });
     startFriendCheckLoop({ externalScheduler: true });
     startUnifiedScheduler();
+    startBusinessTaskWatchdog();
     startDailyRoutineTimer(false);
     startMysteryShopTimer();
     startRareShopTimer();
@@ -645,14 +744,27 @@ function scheduleBadNightRound(delayMs: number): void {
     workerScheduler.setTimeoutTask('friend_bad_night_round', Math.max(1000, delayMs), async () => {
         if (!loginReady || !getAutomation().friend_bad) return;
         let nextDelay = 60_000;
+        let timeoutTimer: ReturnType<typeof setTimeout> | null = null;
         try {
             const badNight = require('../services/friend/bad-night');
-            const result = await badNight.runBadNightRound();
+            const result: any = await Promise.race([
+                badNight.runBadNightRound(),
+                new Promise<any>((resolve) => {
+                    timeoutTimer = setTimeout(() => resolve({ retryIn: 5 * 60 * 1000, timedOut: true }), BAD_NIGHT_ROUND_TIMEOUT_MS);
+                }),
+            ]);
+            if (result?.timedOut) {
+                logWarn('好友', `凌晨捣乱单轮超过 ${Math.round(BAD_NIGHT_ROUND_TIMEOUT_MS / 60_000)} 分钟未结束，本轮放弃并稍后重试`, {
+                    module: 'friend', event: '凌晨捣乱', result: 'timeout',
+                });
+            }
             nextDelay = result?.done ? badNight.badNightSchedulerDelayMs(true) : (result?.retryIn || 60_000);
         } catch (e: any) {
             logWarn('好友', `凌晨捣乱调度失败：${e?.message || e}`, {
                 module: 'friend', event: '凌晨捣乱', result: 'error',
             });
+        } finally {
+            if (timeoutTimer) clearTimeout(timeoutTimer);
         }
         if (loginReady) scheduleBadNightRound(nextDelay);
     });
@@ -1563,7 +1675,7 @@ async function handleApiCall(msg: any): Promise<void> {
                 default:
                     error = 'Unknown method';
                 }
-            });
+            }, { waitTimeoutMs: 60_000 });
         }
     } catch (e: any) {
         error = {
