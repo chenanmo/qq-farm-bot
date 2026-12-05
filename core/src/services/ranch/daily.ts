@@ -16,6 +16,8 @@ const gameDate = () => dailyShare.getState().dateKey;
 
 /** 失败后的重试间隔；每日任务完成进度随时变化，按较长间隔复查可领奖励，避免频繁切换场景。 */
 const RETRY_MS = 10 * 60 * 1000;
+/** 「暂不可领」的单日复查上限；到期后当日放弃，避免整天空转。 */
+const MAX_NONE_ATTEMPTS = 6;
 const taskCheckMs = () => {
     const auto = getAutomation();
     const legacy = Math.max(1, Number(auto.ranch_check_minutes) || 5) * 60;
@@ -31,10 +33,12 @@ interface RoutineState {
     nextCheckAt: number;
     result: string;
     lastError: string;
+    attempts?: number;
+    reason?: string;
 }
 
 function emptyState(): RoutineState {
-    return { dateKey: gameDate(), doneToday: false, lastAt: 0, nextCheckAt: 0, result: '', lastError: '' };
+    return { dateKey: gameDate(), doneToday: false, lastAt: 0, nextCheckAt: 0, result: '', lastError: '', attempts: 0, reason: '' };
 }
 
 let share: RoutineState = emptyState();
@@ -130,23 +134,28 @@ async function claimBenefit(): Promise<void> {
     const now = Date.now();
     try {
         const outcome = await dailyBenefit.claim();
-        const claimed = !!outcome.claimed;
-        const wasUnavailable = benefit.result === 'none';
-        // 只有「已领取」才是当日完成。商城福利在夜间可能还没刷新成可领状态，
-        // 这时如果直接标 doneToday，今天剩下的时间都不会再重试，表现为日常功能静默。
-        benefit = {
-            ...benefit,
-            doneToday: claimed,
-            lastAt: claimed ? now : 0,
-            nextCheckAt: claimed ? 0 : now + RETRY_MS,
-            result: claimed ? 'ok' : 'none',
-            lastError: '',
-        };
+        if (outcome.skipped && !outcome.claimed) {
+            // 暂不可领：打出原因并按 10 分钟间隔复查，单日最多 MAX_NONE_ATTEMPTS 次。
+            const attempts = (benefit.attempts || 0) + 1;
+            const exhausted = attempts >= MAX_NONE_ATTEMPTS;
+            benefit = {
+                ...benefit,
+                doneToday: exhausted,
+                lastAt: now,
+                nextCheckAt: exhausted ? 0 : now + RETRY_MS,
+                result: 'none',
+                lastError: '',
+                attempts,
+                reason: String(outcome.reason || '原因未知'),
+            };
+            log('牧场', `每日福利暂不可领（第 ${attempts}/${MAX_NONE_ATTEMPTS} 次检查）：${benefit.reason}${exhausted ? '，今日不再重试' : `，${Math.round(RETRY_MS / 60000)} 分钟后复查`}`, { module: 'ranch', event: 'ranch_daily_benefit', result: 'none' });
+            return;
+        }
+        benefit = { ...benefit, doneToday: true, lastAt: outcome.claimed && !outcome.skipped ? now : 0, nextCheckAt: 0, result: outcome.claimed ? 'ok' : 'none', lastError: '', reason: '' };
         if (!outcome.skipped) log('牧场', `每日福利已领取：${rewardText(outcome.rewards)}`, { module: 'ranch', event: 'ranch_daily_benefit', result: 'ok' });
-        else if (!claimed && !wasUnavailable) log('牧场', '每日福利暂不可领取，稍后重试', { module: 'ranch', event: 'ranch_daily_benefit', result: 'skipped' });
     } catch (error: any) {
         const unknown = isUnknown(error);
-        benefit = { ...benefit, doneToday: unknown, lastAt: now, nextCheckAt: unknown ? 0 : now + RETRY_MS, result: 'error', lastError: String(error?.message || error) };
+        benefit = { ...benefit, doneToday: unknown, lastAt: now, nextCheckAt: unknown ? 0 : now + RETRY_MS, result: 'error', lastError: String(error?.message || error), reason: '' };
         log('牧场', `每日福利领取失败：${benefit.lastError}`, { module: 'ranch', event: 'ranch_daily_benefit', result: 'error' });
     }
 }
@@ -176,7 +185,7 @@ function getOverview(taskEnabled: boolean, shareEnabled = true, benefitEnabled =
     return {
         unlocked,
         gifts: [
-            { key: 'mall_free_gifts', label: '每日福利', enabled: benefitEnabled, doneToday: !!dailyBenefit.getCachedState()?.claimed || benefit.doneToday && benefit.result !== 'error', lastAt: benefit.lastAt, result: ['error', 'none'].includes(benefit.result) ? benefit.result : '', lastError: benefit.lastError },
+            { key: 'mall_free_gifts', label: '每日福利', enabled: benefitEnabled, doneToday: !!dailyBenefit.getCachedState()?.claimed || benefit.doneToday && benefit.result !== 'error', lastAt: benefit.lastAt, result: ['error', 'none'].includes(benefit.result) ? benefit.result : '', lastError: benefit.lastError, reason: benefit.reason || '' },
             { key: 'task_claim', label: '每日任务', enabled: taskEnabled, lastAt: tasks.lastAt, result: tasks.result === 'error' ? 'error' : '', lastError: tasks.lastError },
             { key: 'daily_share', label: '分享礼包', enabled: shareEnabled, mode: 'auto_claim', doneToday: shareClaimed() || (share.doneToday && !['error', 'locked'].includes(share.result)), lastAt: share.lastAt,
                 result: share.result === 'error' ? 'error' : '', lastError: share.lastError },

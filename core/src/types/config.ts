@@ -41,12 +41,20 @@ export interface AutomationConfig extends RanchAutomationConfig {
   mystery_shop_allow_diamond: boolean;
   mystery_shop_arrival_notify: boolean;
   mystery_shop_purchase_notify: boolean;
+  rare_shop_auto_refresh: boolean;
+  rare_shop_allow_gold: boolean;
+  rare_shop_allow_diamond: boolean;
+  rare_shop_purchase_notify: boolean;
+  rare_shop_execute_time: string;
+  rare_shop_stagger_minutes: number;
+  rare_shop_only_missing_illustrated: boolean;
   sell: boolean;
   fertilizer: FertilizerMode;
   fertilizer_multi_season: boolean;
   fertilizer_land_types: FertilizerLandType[];
   fertilizer_smart_seconds: number;
   skip_own_weed_bug: boolean;
+  skip_auto_social_cleanup: boolean;
   show_manual_fertilizer: boolean;
 }
 

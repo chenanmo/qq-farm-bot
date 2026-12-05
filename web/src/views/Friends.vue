@@ -16,6 +16,7 @@ import CareerHarvestSteal from '@/components/CareerHarvestSteal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import LandCard from '@/components/LandCard.vue'
 import PageTabs from '@/components/PageTabs.vue'
+import CloseFriendPanel from '@/components/CloseFriendPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseTextarea from '@/components/ui/BaseTextarea.vue'
@@ -140,6 +141,7 @@ function openGidListModal() {
 
 const TABS = [
   { key: 'friends', label: '好友列表', icon: 'i-carbon-user-multiple' },
+  { key: 'closefriends', label: '密友', icon: 'i-carbon-friendship' },
   { key: 'blacklist', label: '好友黑名单', icon: 'i-carbon-rule-cancelled' },
   { key: 'visitors', label: '最近访客', icon: 'i-carbon-recently-viewed' },
 ] as const
@@ -978,7 +980,7 @@ async function handleBatchAddKnownFriendGids() {
       </NTab>
     </PageTabs>
 
-    <div class="page-toolbar panel-sticky panel-sticky--page">
+    <div v-if="activeTab !== 'closefriends'" class="page-toolbar panel-sticky panel-sticky--page">
       <span class="text-sm text-gray-500">
         <template v-if="activeTab === 'friends'">共 {{ filteredFriends.length }}/{{ friends.length }} 名好友</template>
         <template v-else-if="activeTab === 'blacklist'">共 {{ blacklist.length }} 人</template>
@@ -1469,6 +1471,9 @@ async function handleBatchAddKnownFriendGids() {
             仅展示最近 {{ visibleInteractRecords.length }} 条
           </div>
         </div>
+      </div>
+      <div v-else-if="activeTab === 'closefriends'" class="space-y-4">
+        <CloseFriendPanel />
       </div>
     </template>
 

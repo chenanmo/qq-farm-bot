@@ -75,12 +75,20 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         mystery_shop_allow_diamond: false,
         mystery_shop_arrival_notify: false,
         mystery_shop_purchase_notify: false,
+        rare_shop_auto_refresh: false,
+        rare_shop_allow_gold: true,
+        rare_shop_allow_diamond: false,
+        rare_shop_purchase_notify: false,
+        rare_shop_execute_time: '',
+        rare_shop_stagger_minutes: 0,
+        rare_shop_only_missing_illustrated: false,
         sell: true,
         fertilizer: 'none',
         fertilizer_multi_season: true,
         fertilizer_land_types: [...DEFAULT_FERTILIZER_LAND_TYPES],
         fertilizer_smart_seconds: 300,
         skip_own_weed_bug: true,
+        skip_auto_social_cleanup: false,
         show_manual_fertilizer: true,
     },
     plantingStrategy: 'max_exp',
@@ -378,6 +386,12 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
                 (cfg.automation as any)[k] = normalizeRanchSetting(k, v);
             } else if (k === 'fertilizer_smart_seconds') {
                 cfg.automation.fertilizer_smart_seconds = Math.max(30, Math.min(3600, Number(v) || 300));
+            } else if (k === 'rare_shop_execute_time') {
+                // "HH:MM" 字符串项，不单独处理会被折成 true，自动执行时段失效。
+                const text = String(v ?? '').trim();
+                (cfg.automation as any)[k] = /^([01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : '';
+            } else if (k === 'rare_shop_stagger_minutes') {
+                (cfg.automation as any)[k] = Math.max(0, Math.min(59, Number.parseInt(String(v), 10) || 0));
             } else {
                 (cfg.automation as any)[k] = !!v;
             }

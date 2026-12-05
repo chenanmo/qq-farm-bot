@@ -154,6 +154,12 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
                 (next.automation as any)[k] = normalizeRanchSetting(k, v);
             } else if (k === 'fertilizer_smart_seconds') {
                 (next.automation as any)[k] = Math.max(30, Math.min(3600, Number(v) || 300));
+            } else if (k === 'rare_shop_execute_time') {
+                // "HH:MM" 字符串项，不单独处理会被折成 true，自动执行时段失效。
+                const text = String(v ?? '').trim();
+                (next.automation as any)[k] = /^([01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : '';
+            } else if (k === 'rare_shop_stagger_minutes') {
+                (next.automation as any)[k] = Math.max(0, Math.min(59, Number.parseInt(String(v), 10) || 0));
             } else {
                 (next.automation as any)[k] = !!v;
             }

@@ -48,6 +48,17 @@ const settings = defineModel<AutomationSettingsFormModel>({ required: true })
 const ripeningOnly = computed(() => ['normal_ripen', 'organic_ripen'].includes(settings.value.automation.fertilizer ?? 'none'))
 const ripeningEnabled = computed(() => ripeningOnly.value || settings.value.automation.fertilizer === 'smart')
 const ripeningFertilizerLabel = computed(() => settings.value.automation.fertilizer === 'normal_ripen' ? '普通化肥' : '有机化肥')
+
+const rareExecuteTimeOptions = computed(() => {
+  const options: Array<{ label: string, value: string }> = [
+    { label: '不限时段（轮询到就执行）', value: '' },
+  ]
+  for (let minutes = 0; minutes < 24 * 60; minutes += 30) {
+    const label = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+    options.push({ label, value: label })
+  }
+  return options
+})
 const ranchSwitches = [
   ['ranch_harvest', '自动收获'],
   ['ranch_produce', '自动生产'],
@@ -206,6 +217,9 @@ const ranchFeedStages = [
             </div>
             <div class="automation-setting-item">
               <BaseSwitch v-model="settings.automation.skip_own_weed_bug" class="automation-setting-item" label="巡田时跳过一键务农" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.skip_auto_social_cleanup" class="automation-setting-item" label="巡田时保留农场放置道具" />
             </div>
             <div class="automation-setting-item">
               <BaseSwitch v-model="settings.automation.land_upgrade" class="automation-setting-item" label="自动升级土地" />
@@ -480,6 +494,73 @@ const ranchFeedStages = [
           </div>
           <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             到货提醒可单独开启；购买提醒需先打开自动购买。
+          </p>
+        </section>
+
+        <section class="farm-card rounded-2xl p-4">
+          <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-900/25 dark:text-emerald-400">
+              <span class="i-carbon-star text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                稀有商店
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                每日看广告刷新货架并购买稀有种子
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.rare_shop_auto_refresh" class="automation-setting-item" label="每日自动刷新并购买" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch
+                v-model="settings.automation.rare_shop_purchase_notify"
+                class="automation-setting-item"
+                label="购买提醒"
+                :disabled="!settings.automation.rare_shop_auto_refresh"
+              />
+            </div>
+          </div>
+
+          <div v-if="settings.automation.rare_shop_auto_refresh" class="mt-3 rounded-lg bg-gray-50 p-3 space-y-3 dark:bg-gray-800/60">
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <BaseSelect
+                v-model="settings.automation.rare_shop_execute_time"
+                label="执行时段"
+                :options="rareExecuteTimeOptions"
+              />
+              <BaseInput
+                v-model.number="settings.automation.rare_shop_stagger_minutes"
+                label="错峰（分钟）"
+                type="number"
+                min="0"
+                max="59"
+              />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.rare_shop_only_missing_illustrated" class="automation-setting-item" label="仅购买图鉴未解锁的种子" />
+            </div>
+            <div class="text-sm text-gray-800 font-medium dark:text-gray-200">
+              允许使用的货币
+            </div>
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.rare_shop_allow_gold" class="automation-setting-item" label="金币" />
+              </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.rare_shop_allow_diamond" class="automation-setting-item" label="钻石" />
+              </div>
+            </div>
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              到点后每 30 分钟轮询一次：先买当前货架，再看广告换一架并买新种子，每个自然日只做一次。错峰会按账号固定偏移 0~N 分钟，避免多账号同分钟撞服务端。看广告刷新本身需要手机端完成，自动流程大概率失败，失败不影响后续读取。
+            </p>
+          </div>
+          <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+            关闭后仍可在「商城 → 稀有」手动看广告刷新和购买。
           </p>
         </section>
       </div>
