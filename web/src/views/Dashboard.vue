@@ -392,20 +392,23 @@ useIntervalFn(updateCountdowns, 1000)
           <div class="ov-tile">
             <span class="ov-tile__label"><span class="i-fas-coins text-yellow-500" />金币</span>
             <strong class="ov-tile__value">{{ formatAssetAmount(status?.status?.gold) }}</strong>
-            <small v-if="(status?.sessionGoldGained || 0) !== 0" class="ov-tile__delta" :class="(status?.sessionGoldGained || 0) > 0 ? 'is-up' : 'is-down'">
-              本次 {{ (status?.sessionGoldGained || 0) > 0 ? '+' : '' }}{{ formatPlainNumber(status?.sessionGoldGained) }}
+            <small v-if="(status?.dailyGoldGained || 0) !== 0" class="ov-tile__delta" :class="(status?.dailyGoldGained || 0) > 0 ? 'is-up' : 'is-down'">
+              今日 {{ (status?.dailyGoldGained || 0) > 0 ? '+' : '' }}{{ formatPlainNumber(status?.dailyGoldGained) }}
             </small>
           </div>
           <div class="ov-tile">
             <span class="ov-tile__label"><span class="i-fas-ticket-alt text-emerald-500" />点券</span>
             <strong class="ov-tile__value">{{ formatAssetAmount(status?.status?.coupon) }}</strong>
-            <small v-if="(status?.sessionCouponGained || 0) !== 0" class="ov-tile__delta" :class="(status?.sessionCouponGained || 0) > 0 ? 'is-up' : 'is-down'">
-              本次 {{ (status?.sessionCouponGained || 0) > 0 ? '+' : '' }}{{ formatPlainNumber(status?.sessionCouponGained) }}
+            <small v-if="(status?.dailyCouponGained || 0) !== 0" class="ov-tile__delta" :class="(status?.dailyCouponGained || 0) > 0 ? 'is-up' : 'is-down'">
+              今日 {{ (status?.dailyCouponGained || 0) > 0 ? '+' : '' }}{{ formatPlainNumber(status?.dailyCouponGained) }}
             </small>
           </div>
           <div class="ov-tile">
             <span class="ov-tile__label"><span class="i-fas-seedling text-amber-500" />金豆豆</span>
             <strong class="ov-tile__value">{{ formatAssetAmount(status?.status?.goldBean) }}</strong>
+            <small v-if="(status?.dailyGoldBeanGained || 0) !== 0" class="ov-tile__delta" :class="(status?.dailyGoldBeanGained || 0) > 0 ? 'is-up' : 'is-down'">
+              今日 {{ (status?.dailyGoldBeanGained || 0) > 0 ? '+' : '' }}{{ formatPlainNumber(status?.dailyGoldBeanGained) }}
+            </small>
           </div>
           <div class="ov-tile">
             <span class="ov-tile__label"><span class="i-fas-gem text-cyan-500" />钻石</span>

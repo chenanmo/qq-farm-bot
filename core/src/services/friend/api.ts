@@ -7,6 +7,7 @@ const { sendMsgAsync, getUserState, networkEvents, GatewayError } = require('../
 const { types } = require('../../utils/proto');
 const { toLong, toNum, log, logWarn, sleep, randomDelay } = require('../../utils/utils');
 const { getFarmingSkillGiftCount } = require('../dog-skill-gifts');
+const { recordOperation } = require('../stats');
 const { recordFriendDogFromEnterReply } = require('./pet-cache');
 const {
     syncKnownFriendGidsFromRecentVisitors,
@@ -205,6 +206,9 @@ export async function helpFarming(friendGid: number, landIds: number[], stopWhen
             if (afterExp <= beforeExp) schedulerRef().autoDisableHelpByExpLimit();
         }
         if (dogSkillGiftCount > 0) {
+            // 帮好友务农时触发的护主犬技能礼包是自动入包的，和主人侧待领取礼包是两份来源；
+            // 今日统计「同气连枝礼包」必须把这一份也累加进去。
+            recordOperation('guardGift', dogSkillGiftCount);
             log('好友', `帮助好友触发护主犬“同气连枝”，自动获得礼包 x${dogSkillGiftCount}`, {
                 module: 'friend',
                 event: '同气连枝礼包',

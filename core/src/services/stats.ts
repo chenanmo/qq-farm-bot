@@ -80,6 +80,30 @@ function restoreOperationCounts(target: Record<string, number>, saved: Record<st
 
 let currentDateKey: string | null = null;
 
+interface DailyBaseline {
+    gold: number;
+    coupon: number;
+    goldBean: number;
+}
+
+/** 资产「今日」统计的起点：当天第一次拿到余额时记录，跨日/重启后按存档恢复。 */
+let dailyBaseline: DailyBaseline | null = null;
+const dailyGains: DailyBaseline = { gold: 0, coupon: 0, goldBean: 0 };
+
+function resetDailyGains(): void {
+    dailyBaseline = null;
+    dailyGains.gold = 0;
+    dailyGains.coupon = 0;
+    dailyGains.goldBean = 0;
+}
+
+function hasDailyBaseline(value: any): value is DailyBaseline {
+    return !!value
+        && Number.isFinite(Number(value.gold))
+        && Number.isFinite(Number(value.coupon))
+        && Number.isFinite(Number(value.goldBean));
+}
+
 interface LastState {
     gold: number;
     exp: number;
@@ -139,6 +163,7 @@ function checkAndResetDailyStats(): void {
     const todayKey: string = getTodayKey();
     if (currentDateKey && currentDateKey !== todayKey) {
         console.warn(`[统计] 检测到跨天，重置每日统计 (${currentDateKey} -> ${todayKey})`);
+        resetDailyGains();
         restoreOperationCounts(operations);
         restoreOperationCounts(ranchOperations);
     }
@@ -161,6 +186,7 @@ function doSave(): void {
         operations: { ...operations },
         ranchOperations: { ...ranchOperations },
         initialState: { ...initialState },
+        dailyBaseline: dailyBaseline ? { ...dailyBaseline } : null,
         savedAt: Date.now(),
     };
     savePersistedStats(currentAccountId, data);
@@ -188,6 +214,17 @@ function initStatsWithPersistence(accountId: string, gold: number, exp: number, 
     const isToday = saved?.date === todayKey;
     restoreOperationCounts(operations, isToday ? saved.operations : undefined);
     restoreOperationCounts(ranchOperations, isToday ? saved.ranchOperations : undefined);
+    // 同一天重启后继续沿用当天资产基线；跨日则重新从当前余额开始计算。
+    dailyBaseline = isToday && hasDailyBaseline(saved?.dailyBaseline)
+        ? {
+            gold: Number(saved.dailyBaseline.gold),
+            coupon: Number(saved.dailyBaseline.coupon),
+            goldBean: Number(saved.dailyBaseline.goldBean),
+        }
+        : null;
+    dailyGains.gold = 0;
+    dailyGains.coupon = 0;
+    dailyGains.goldBean = 0;
     if (isToday) {
         console.warn(`[统计] 已恢复今日统计数据: ${JSON.stringify(saved.operations)}`);
     } else if (saved) {
@@ -270,6 +307,13 @@ function getStats(statusData: any, userState: any, connected: boolean, limits: a
     if (connected) {
         updateStats(currentGold, currentExp);
         recomputeSessionTotals(currentGold, currentExp, currentCoupon);
+        if (!dailyBaseline) {
+            dailyBaseline = { gold: currentGold, coupon: currentCoupon, goldBean: currentGoldBean };
+            scheduleSave();
+        }
+        dailyGains.gold = currentGold - dailyBaseline.gold;
+        dailyGains.coupon = currentCoupon - dailyBaseline.coupon;
+        dailyGains.goldBean = currentGoldBean - dailyBaseline.goldBean;
     }
 
     const operationsSnapshot: OperationsMap = { ...operations };
@@ -292,6 +336,9 @@ function getStats(statusData: any, userState: any, connected: boolean, limits: a
         sessionExpGained: session.expGained,
         sessionGoldGained: session.goldGained,
         sessionCouponGained: session.couponGained,
+        dailyGoldGained: dailyGains.gold,
+        dailyCouponGained: dailyGains.coupon,
+        dailyGoldBeanGained: dailyGains.goldBean,
         lastExpGain: session.lastExpGain,
         lastGoldGain: session.lastGoldGain,
         limits,
