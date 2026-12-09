@@ -523,8 +523,10 @@ async function getCloseFriendOverview(options: { force?: boolean } = {}): Promis
             }
         };
 
-        const [friends, applications, candidates, interactions] = await Promise.all([
-            settle('friends', fetchFriends()),
+        // 好友列表先单独取：它决定后面要不要查每周亲密度；其余三个只读接口最多 3 路并发，
+        // 正好落在前台业务槽位上限内，避免第 4 个请求排队触发网关压力告警。
+        const friends = await settle('friends', fetchFriends());
+        const [applications, candidates, interactions] = await Promise.all([
             settle('applications', fetchApplications()),
             settle('candidates', fetchCandidates()),
             settle('interactions', fetchInteractions()),
@@ -532,12 +534,17 @@ async function getCloseFriendOverview(options: { force?: boolean } = {}): Promis
 
         // 额度是「与某个密友 + 某个互动道具」维度的（抓包 {1: gid, 2: 6011}），
         // 没有密友就没有查询目标，直接跳过，别再把「非法的密友目标」糊在页面上。
-        // 每个密友各查一次，前端在对应行里展示「本周还能 X / 500」。
+        // 每个密友各查一次，前端在对应行里展示「本周还能 X / 500」；同样限制 3 路并发。
         const friendList: any[] = friends.ok ? (friends.data?.friends || []) : [];
-        const weeklyResults = await Promise.all(friendList.slice(0, 8).map(async (friend: any) => {
-            const res = await settle('weekly', fetchWeeklyIntimacy(friend.gid));
-            return { gid: String(friend.gid), ...res };
-        }));
+        const weeklyTargets: any[] = friendList.slice(0, 8);
+        const weeklyResults: any[] = [];
+        for (let index = 0; index < weeklyTargets.length; index += 3) {
+            const chunk = weeklyTargets.slice(index, index + 3);
+            weeklyResults.push(...await Promise.all(chunk.map(async (friend: any) => {
+                const res = await settle('weekly', fetchWeeklyIntimacy(friend.gid));
+                return { gid: String(friend.gid), ...res };
+            })));
+        }
         const weekly = weeklyResults[0] || { name: 'weekly', ok: true, data: null };
         const weeklies = weeklyResults
             .filter(item => item.ok && item.data)

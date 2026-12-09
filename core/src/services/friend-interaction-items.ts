@@ -365,7 +365,11 @@ async function sendTargetedItemUse(itemId: number, stack: any, friendGid: string
         },
     });
     const body = Buffer.from(types.UseRequest.encode(request).finish());
-    const { body: replyBody } = await sendMsgAsync('gamepb.itempb.ItemService', 'Use', body);
+    // 1033011/1003008 是「互动道具同时在场上限」，由调用方转成可读提示或清理后重试，
+    // 不是未知异常，不必再刷一条系统错误日志。
+    const { body: replyBody } = await sendMsgAsync('gamepb.itempb.ItemService', 'Use', body, {
+        expectedErrorCodes: [1033011, 1003008],
+    });
     return types.UseReply.decode(replyBody);
 }
 
@@ -375,7 +379,9 @@ async function sendFriendFarmItemUse(itemId: number, stack: any, friendGid: stri
         target: { host_gid: friendGid, use_config_id: 0 },
     });
     const body = Buffer.from(types.UseRequest.encode(request).finish());
-    const { body: replyBody } = await sendMsgAsync('gamepb.itempb.ItemService', 'Use', body);
+    const { body: replyBody } = await sendMsgAsync('gamepb.itempb.ItemService', 'Use', body, {
+        expectedErrorCodes: [1033011, 1003008],
+    });
     return types.UseReply.decode(replyBody);
 }
 
