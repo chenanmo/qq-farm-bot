@@ -51,6 +51,7 @@ let marketCheckPending = true;
 let marketRunId = 0;
 let lastMarketRotation: MarketRotation | null = null;
 const lastMarketBalances = new Map<number, bigint>();
+let friendQuietLogged = false;
 
 function resetCycle(keepFriendProgress = false): void {
     completedPhases.clear();
@@ -210,7 +211,9 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
             };
             async function phase(name: string, work: () => Promise<any>): Promise<void> {
                 if (completedPhases.has(name)) return;
-                await work();
+                const done = await work();
+                // 返回 false 表示本轮因外部条件（例如夜间静默）主动跳过，不能标记为已完成。
+                if (done === false) return;
                 completedPhases.add(name);
             }
             checkpoint();
@@ -517,6 +520,18 @@ async function run(options: { farmDeadline?: () => number; canContinue?: () => b
             // 大名单会跨多个切片，到期的每日奖励在继续巡查前先执行。
             if (pendingFriend || friendVisits > 0) await claimDailyRewards();
             await phase('friends', async () => {
+                // 夜间静默只影响牧场的好友互动，动物/设施/商店等巡查照常。
+                // 返回 false 让 phase 不标记完成，静默结束后同一轮次仍可继续拜访好友。
+                if (require('../friend/visit-strategy').inFriendQuietHours()) {
+                    if (!friendQuietLogged) {
+                        friendQuietLogged = true;
+                        log('牧场', '夜间静默，跳过牧场好友互动', {
+                            module: 'ranch', event: 'ranch_friend', result: 'skipped', reason: 'quiet_hours',
+                        });
+                    }
+                    return false;
+                }
+                friendQuietLogged = false;
                 if (Object.keys(FRIEND_CONTROLS).some(canInteract)) {
                     checkpoint();
                     patrolFriends ??= await getRanchFriendList(completedBatch => {
