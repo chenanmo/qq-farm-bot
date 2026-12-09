@@ -237,6 +237,12 @@ const ranchFeedStages = [
               <BaseSwitch v-model="settings.automation.pet_guard_dog_auto_switch" class="automation-setting-item" label="宠物自动切换" />
             </div>
             <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.pet_food_auto_buy" class="automation-setting-item" label="自动购买狗粮" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.pet_food_auto_feed" class="automation-setting-item" label="自动投喂狗粮" />
+            </div>
+            <div class="automation-setting-item">
               <HourInput
                 v-model="settings.emailClaimHour"
                 class="w-full"
@@ -247,6 +253,9 @@ const ranchFeedStages = [
           </div>
           <p v-if="settings.automation.pet_guard_dog_auto_switch" class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             护主犬今日的「同气连枝」礼包次数用完后自动换比熊上场；次日次数恢复或检测到还有礼包次数时自动换回护主犬。需要同时拥有护主犬和比熊。
+          </p>
+          <p v-if="settings.automation.pet_food_auto_buy || settings.automation.pet_food_auto_feed" class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+            登录后检查一次，之后每天早上 8:00 检查一次。自动购买：狗粮不足 2 天且背包没有狗粮时，从商城购买 33 点券狗粮礼包，每次 1 份。自动投喂：狗粮不足 2 天时使用 1 份，优先 1 天，其次 3 天、5 天；没有狗粮且自动购买开启时，会先购买礼包再投喂。
           </p>
         </section>
 

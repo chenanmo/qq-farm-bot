@@ -38,7 +38,7 @@ const { isGatewayHealthyForBusiness, isGatewayIdleForLowPriority, nextBusinessBa
 const { connect, cleanup, configureHostedSession, activateHostedSession, detachHostedSession, getWs, getUserState, networkEvents, getGatewayLoad } = require('../utils/network');
 const { loadProto } = require('../utils/proto');
 const { runWithRequestClass } = require('../utils/request-context');
-const { setLogHook, log, logWarn, toNum, getSystemDateKey, formatSystemDateTime24 } = require('../utils/utils');
+const { setLogHook, log, logWarn, toNum, getSystemDateKey, getSystemClockMinutes, getServerTimeSec, formatSystemDateTime24 } = require('../utils/utils');
 
 // Extend CONFIG with the unified friend-task interval used by this worker.
 interface WorkerRuntimeConfig {
@@ -155,6 +155,7 @@ let ranchRoutineQueued = false;
 let initialFarmCheckDone = false;
 let initialFriendCheckDone = false;
 let ranchDeferredUntil = 0;
+let dogFoodTickQueued = false;
 
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
@@ -689,6 +690,9 @@ async function runStartupSequence(canContinue: () => boolean = () => loginReady)
 const RARE_SHOP_CHECK_PHASE_MS = 7 * 60 * 1000;
 // 凌晨捣乱单轮兜底：模块内部有 running 标志，即使旧轮次被判定超时也会自己退出。
 const BAD_NIGHT_ROUND_TIMEOUT_MS = 30 * 60 * 1000;
+// 狗粮检查：登录后检查一次，之后每天早上 08:00 再检查一次。
+const DOG_FOOD_INITIAL_DELAY_MS = 60 * 1000;
+const DOG_FOOD_MORNING_MINUTES = 8 * 60;
 
 function stopRareShopTimer(): void {
     workerScheduler.clear('rare_shop_interval');
@@ -731,6 +735,7 @@ function startBusinessLoops(): void {
     startMysteryShopTimer();
     startRareShopTimer();
     startPetDogSwitchTimer();
+    startDogFoodTimer();
     startBadNightScheduler();
 }
 
@@ -784,6 +789,42 @@ function runPetDogSwitchTick(): Promise<void> {
     return runExclusiveAutomationTask('pet_dog_switch', () => runWithRequestClass('background', () => runPetDogSwitch()))
         .then(() => undefined)
         .catch(() => null);
+}
+
+function runDogFoodTick(): Promise<void> {
+    if (!loginReady || dogFoodTickQueued) return Promise.resolve();
+    dogFoodTickQueued = true;
+    const { checkDogFoodAutomation } = require('../services/dog-food-auto');
+    return runExclusiveAutomationTask('dog_food_auto', () => runWithRequestClass('background', () => checkDogFoodAutomation()))
+        .then(() => undefined)
+        .catch(() => null)
+        .finally(() => {
+            dogFoodTickQueued = false;
+        });
+}
+
+function scheduleDogFoodMorningCheck(): void {
+    workerScheduler.clear('dog_food_morning');
+    if (!loginReady) return;
+    const nowMs = getServerTimeSec() * 1000;
+    const currentMinutes = getSystemClockMinutes(nowMs);
+    let deltaMinutes = DOG_FOOD_MORNING_MINUTES - currentMinutes;
+    if (deltaMinutes <= 0) deltaMinutes += 24 * 60;
+    workerScheduler.setTimeoutTask('dog_food_morning', Math.max(60_000, deltaMinutes * 60 * 1000), () => {
+        void runDogFoodTick();
+        if (loginReady) scheduleDogFoodMorningCheck();
+    });
+}
+
+function startDogFoodTimer(): void {
+    workerScheduler.clear('dog_food_initial');
+    workerScheduler.clear('dog_food_morning');
+    if (!loginReady) return;
+    // 登录后先检查一次；之后固定在每天早上 08:00 检查。
+    workerScheduler.setTimeoutTask('dog_food_initial', DOG_FOOD_INITIAL_DELAY_MS, () => {
+        void runDogFoodTick();
+    });
+    scheduleDogFoodMorningCheck();
 }
 
 /**

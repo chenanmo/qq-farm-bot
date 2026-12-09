@@ -30,6 +30,10 @@ export interface AutomationConfig extends RanchAutomationConfig {
   friend_help_protect_dog_ignore_exp_limit: boolean;
   /** 护主犬礼包次数用完切比熊，次数恢复再切回护主犬。 */
   pet_guard_dog_auto_switch: boolean;
+  /** 狗粮不足 2 天且背包没有狗粮时，自动购买 33 点券狗粮礼包。 */
+  pet_food_auto_buy: boolean;
+  /** 狗粮不足 2 天时自动使用一份狗粮（1天 > 3天 > 5天）。 */
+  pet_food_auto_feed: boolean;
   task: boolean;
   fertilizer_gift: boolean;
   fertilizer_buy_organic: boolean;

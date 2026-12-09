@@ -59,6 +59,8 @@ export interface AutomationConfig {
   friend_help_exp_limit?: boolean
   friend_help_protect_dog_ignore_exp_limit?: boolean
   pet_guard_dog_auto_switch?: boolean
+  pet_food_auto_buy?: boolean
+  pet_food_auto_feed?: boolean
   fertilizer_gift?: boolean
   fertilizer_buy_organic?: boolean
   fertilizer_buy_normal?: boolean
