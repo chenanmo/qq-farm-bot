@@ -146,6 +146,30 @@ export function clearProtectDogCache(): number {
     return count;
 }
 
+/**
+ * 按当前好友总表清理已经不在列表里的护主犬结论。
+ *
+ * 护主犬缓存一旦确认就长期保留：只有在用户手动清空或好友被删除时才移除。
+ * 传入空集合时不做任何事，避免好友列表拉取失败/为空时误清全部缓存。
+ */
+export function pruneProtectDogVerified(friendGids: Iterable<any>): number {
+    const keep: Set<number> = new Set();
+    for (const value of friendGids) {
+        const gid: number = normalizeId(value);
+        if (gid > 0) keep.add(gid);
+    }
+    if (keep.size === 0) return 0;
+    const store: Map<number, ProtectDogEntry> = loadCache();
+    let removed: number = 0;
+    for (const gid of [...store.keys()]) {
+        if (keep.has(gid)) continue;
+        store.delete(gid);
+        removed += 1;
+    }
+    if (removed > 0) scheduleFlush();
+    return removed;
+}
+
 /** 停机前把防抖里的待写落盘。 */
 export function flushProtectDogCacheNow(): void {
     protectScheduler.clear('friend_protect_dog_cache_flush');
@@ -166,6 +190,7 @@ module.exports = {
     getProtectDogVerifiedCount,
     getProtectDogEntries,
     clearProtectDogCache,
+    pruneProtectDogVerified,
     flushProtectDogCacheNow,
     resetProtectDogCacheMemory,
 };

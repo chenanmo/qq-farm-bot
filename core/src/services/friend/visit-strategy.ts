@@ -48,6 +48,7 @@ const {
     removeKnownFriendGid,
 } = require('./gid-manager');
 const { PROTECT_DOG_ID, getFriendDogState, getFriendDogId } = require('./pet-cache');
+const { isProtectDogVerified } = require('./protect-dog-cache');
 const { getItemById, getItemImageById } = require('../../config/gameConfig');
 
 // 延迟引用 scheduler 模块，避免循环依赖
@@ -776,12 +777,12 @@ export async function visitFriend(
     if (!stopWhenExpLimit) schedulerRef().setCanGetHelpExp(true);
     const protectDogBypassEnabled: boolean = !!isAutomationOn('friend_help_protect_dog_ignore_exp_limit');
     const expLimitReachedBeforeVisit: boolean = stopWhenExpLimit && !schedulerRef().getCanGetHelpExp();
-    // 经验满之后唯一还值得帮忙的对象是挂着护主犬的好友（同气连枝礼包）。
-    // 护主犬只能从 Enter 回包读到，所以这里只查缓存，不再逐个进农场试探；
-    // 当天没结论、但历史验证过护主犬的好友同样算数（见 protect-dog-cache），
-    // 其余没结论的好友交给 pet-sync 的每日同步补齐。
+    // 经验满之后唯一还值得帮忙的对象是护主犬缓存里的好友（同气连枝礼包）。
+    // 护主犬缓存是永久结论：即使当天之前看到过比熊，对方也可能下午才换回来，
+    // 所以每次巡查都重新进入校验，不能因为“今天见过别的狗”就整天不再尝试。
+    // 进入后由 Enter 回包决定本次帮不帮；缓存本身不因当前不是护主犬而删除。
     const helpBlockedByExpLimit: boolean = expLimitReachedBeforeVisit
-        && (!protectDogBypassEnabled || getFriendDogState(gid) !== 'protect');
+        && (!protectDogBypassEnabled || !isProtectDogVerified(gid));
     const helpEnabled: boolean = options.allowHelp !== false
         && !!isAutomationOn('friend_help')
         && !helpBlockedByExpLimit;

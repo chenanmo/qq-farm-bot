@@ -11,6 +11,7 @@ const {
     recordFriendDog,
     recordFriendDogFromEnterReply,
     getFriendDogState,
+    getProtectAssistDogState,
     getFriendDogId,
     isFriendDogKnownToday,
     forgetFriendDog,
@@ -23,6 +24,7 @@ const {
     resetFriendPetCacheMemory,
 } = require('../dist/services/friend/pet-cache');
 const { collectPendingFriends, planNextSyncPacing, FRIEND_PET_SYNC_TUNING } = require('../dist/services/friend/pet-sync');
+const { pruneProtectDogVerified } = require('../dist/services/friend/protect-dog-cache');
 const { buildFriendPetView } = require('../dist/services/friend/visit-strategy');
 const { getDataFile } = require('../dist/config/runtime-paths');
 
@@ -158,25 +160,48 @@ test('已验证有护主犬的好友跨日跳过同步，其余好友重新确�
     assert.deepEqual(pending.map(entry => entry.gid), [6102, 6103]);
 });
 
-test('再次进入好友农场看到别的狗时，护主犬验证结论被推翻', () => {
+test('再次进入好友农场看到别的狗时只更新当天状态，不删除跨日护主犬缓存', () => {
     recordFriendDog(6201, PROTECT_DOG_ID);
     flushFriendPetCacheNow();
     assert.equal(getFriendDogState(6201), 'protect');
 
     recordFriendDog(6201, 90001);
+    // 当前展示看当天状态，是别的狗；协助规划仍按永久缓存安排进入校验。
     assert.equal(getFriendDogState(6201), 'other');
+    assert.equal(getProtectAssistDogState(6201), 'protect');
+    const entry = getFriendPetCacheEntries().find(item => item.gid === 6201);
+    assert.ok(entry);
+    assert.equal(entry.state, 'protect');
+    assert.equal(entry.verified, true);
+    assert.equal(entry.currentState, 'other');
+    assert.equal(entry.currentDogId, 90001);
     flushFriendPetCacheNow();
 
-    // 跨日后这条护主犬结论不该再保留，重新纳入每日同步。
+    // 跨日后当天“别的狗”结论作废，回落到历史护主犬缓存，仍然跳过每日同步。
     const file = cacheFile();
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
-    for (const entry of Object.values(state.entries)) entry.date = '2000-01-01';
+    for (const item of Object.values(state.entries)) item.date = '2000-01-01';
     fs.writeFileSync(file, JSON.stringify(state));
     resetFriendPetCacheMemory();
 
+    assert.equal(getFriendDogState(6201), 'protect');
     const friends = [{ gid: 6201, name: '换狗了' }];
     const pending = collectPendingFriends(friends, 0, new Set(), new Set());
-    assert.deepEqual(pending.map(entry => entry.gid), [6201]);
+    assert.deepEqual(pending, []);
+});
+
+test('护主犬缓存只在好友移除时清理，空好友列表不会误清', () => {
+    recordFriendDog(7301, PROTECT_DOG_ID);
+    recordFriendDog(7302, PROTECT_DOG_ID);
+    flushFriendPetCacheNow();
+
+    // 拉取失败/空列表时不能清空缓存。
+    assert.equal(pruneProtectDogVerified([]), 0);
+    assert.equal(pruneProtectDogVerified(['7301', '7302']), 0);
+    // 只移除确实不在完整好友列表里的 GID。
+    assert.equal(pruneProtectDogVerified([7301]), 1);
+    assert.deepEqual(getFriendPetCacheEntries().map(item => item.gid), [7301]);
+    flushFriendPetCacheNow();
 });
 
 test('每日同步的突发量被压在服务端限制之下', () => {

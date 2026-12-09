@@ -22,7 +22,9 @@
 - `other` — 当天确认上场的是别的狗，或没有上场狗
 - `unknown` — 当天还没有确认过
 
-新鲜度按 `getSystemDateKey()` 的系统日期判定，不做小时级 TTL：好友随时可能换狗或狗粮吃完，跨日的记录一律视为未知，由每日同步重新确认。跨日记录在文件加载时和运行期（`dropStaleEntries()`）都会被丢掉，所以文件不会无限增长。
+新鲜度按 `getSystemDateKey()` 的系统日期判定，不做小时级 TTL：好友随时可能换狗或狗粮吃完，跨日的**当天三态**一律视为未知，由每日同步重新确认。跨日记录在文件加载时和运行期（`dropStaleEntries()`）都会被丢掉，所以文件不会无限增长。
+
+另有一份独立的跨日护主犬缓存（`friend-protect-dogs-<hash>.json`）：只记录「确认出现过护主犬」的好友，一旦写入就长期保留。后续再看到比熊/其它狗或同步到别的宠物，只更新当天三态，**不会删除**跨日缓存；只有用户手动清空缓存，或该好友已不在完整好友列表时（`pruneProtectDogVerified()`）才移除。经验满后的定向协助只针对这份缓存里的好友，并且**每次巡查都重新进入校验**：对方可能凌晨没换回来、下午才换回护主犬，所以不能因为当天早些时候见过比熊就整天跳过。进入农场后用 `Enter` 回包的 `brief_dog_info` 二次校验：如果当前不是护主犬，只跳过本次协助，不清缓存，下一轮巡查继续尝试。
 
 落盘文件是 `core/data/friend-pet-<sha256(accountId)>.json`，按账号隔离，由 worker 进程直接 `writeJsonFileAtomic` 写，不走 IPC——和 `friend-bad-state-<hash>.json` 一个模式。写盘有 2 秒防抖（`FLUSH_DEBOUNCE_MS`），并且只在结论变化或首次确认时才排队，同一天内重复进同一个好友农场不会反复落盘。`stopFriendCheckLoop` 里会 `flushFriendPetCacheNow()`，避免停机丢掉当天已确认的结论。
 
@@ -120,7 +122,7 @@ AntiData 上报失败: 请求超时: AntiData (stage=pending, pending=3, queued=
 
 好友巡查已经合并成「每位好友只进一次农场」（见下），经验满时的过滤发生在**进农场之前**：`visit-plan.ts` 的 `buildFriendVisitPlan()` 只把当天缓存已确认是 `protect` 的好友标上 `wantHelp`，`none` 和 `unknown` 一律不帮；如果这位好友同时也没有可偷、也不是捣乱对象，那这一轮对他一个请求都不发。`visit-strategy.ts` 的 `visitFriend()` 里还有同一道闸门兜底（经验在一轮中途满掉的情况）。被跳过的好友汇总成一条 `protect_dog_cache_filtered` 日志，避免每轮刷几十条跳过日志。
 
-净效果：经验满之后，每轮巡检的好友农场进出次数从「全部待帮好友」降到「当天确认挂着护主犬的好友」，探测成本从每轮一次变成每天一次，且探测走 `background` 班次。
+净效果：经验满之后，巡查只进入护主犬缓存里的好友，不再对全部待帮好友逐个试探；这些缓存好友每次巡查仍会进入校验当前宠物，回包不是护主犬就只跳过本次帮忙，缓存保留，下一轮继续尝试。
 
 ## 好友巡查的单次访问合并
 
@@ -130,7 +132,7 @@ AntiData 上报失败: 请求超时: AntiData (stage=pending, pending=3, queued=
 
 - 捣乱额度用完（`getRemainingBadOperationTimes() <= 0` 或 `isBadOperationLimitReached()`）→ 这一轮不捣乱；
 - 经验已满且「经验满不帮」开着 → 不帮；
-- 经验已满但「护主犬无视经验上限」开着 → 只帮当天缓存已确认是护主犬的好友；
+- 经验已满但「护主犬无视经验上限」开着 → 只帮护主犬缓存里的好友；每次巡查进入后按回包校验，当前不是护主犬则跳过本次协助，缓存不清，下一轮再试；
 - 宠物还没同步（`unknown`）且经验已满 → 不进农场，交给每日宠物同步补齐；
 - 三件事都不做的好友一个请求都不发（`visitFriend()` 在 `Enter` 之前就返回）。
 
@@ -147,7 +149,7 @@ AntiData 上报失败: 请求超时: AntiData (stage=pending, pending=3, queued=
 
 ## 相关文件
 
-- `core/src/services/friend/pet-cache.ts` — 三态缓存、落盘、跨日作废
+- `core/src/services/friend/pet-cache.ts` — 三态缓存、落盘、三态跨日作废、护主犬缓存长期保留
 - `core/src/services/friend/pet-sync.ts` — 每日分片同步、让路门控、节奏参数
 - `core/src/utils/low-priority-gate.ts` — `background` 班次让路策略：空闲判定与让路错误分类
 - `core/src/utils/network.ts` — `getGatewayLoad()` / `waitForGatewayIdle()`、`background` 请求的队列等待上限
@@ -156,6 +158,6 @@ AntiData 上报失败: 请求超时: AntiData (stage=pending, pending=3, queued=
 - `core/src/services/friend/visit-plan.ts` — 单次访问计划：每位好友这一轮做哪几件事
 - `core/src/services/friend/visit-strategy.ts` — `visitFriend()` 一次进农场做完三件事，经验满时按缓存决定是否进农场
 - `core/src/services/friend/scheduler.ts` — 巡查主循环、同步定时器挂载与停机 flush
-- `core/tests/friend-pet-cache.test.js` — 三态识别、落盘恢复、跨日作废、待同步名单过滤
+- `core/tests/friend-pet-cache.test.js` — 三态识别、落盘恢复、三态跨日作废、护主犬缓存保留/清理、待同步名单过滤
 - `core/tests/friend-visit-plan.test.js` — 单次访问计划的过滤与排序契约
 - `core/tests/low-priority-gate.test.js` — 网关空闲判定与让路错误分类

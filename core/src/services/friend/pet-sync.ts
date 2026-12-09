@@ -34,7 +34,7 @@ const {
     getFriendPetCacheStats,
 } = require('./pet-cache');
 // 已经验证有护主犬的好友单独记在跨日缓存里，每日同步直接跳过。
-const { isProtectDogVerified } = require('./protect-dog-cache');
+const { isProtectDogVerified, pruneProtectDogVerified } = require('./protect-dog-cache');
 
 // 延迟引用，避开 scheduler / visit-strategy 之间已有的循环依赖
 let _scheduler: any = null;
@@ -291,7 +291,7 @@ export function runFriendPetSync(): Promise<FriendPetSyncResult> {
 
 export function runManualFriendPetSync(): Promise<FriendPetSyncResult> {
     if (syncRunning) return Promise.resolve({ outcome: 'skipped', reason: 'running' });
-    if (isFriendPetSyncStoppedToday()) return Promise.resolve({ outcome: 'skipped', reason: 'stopped_today' });
+    // 「停止同步」只停定时自动轮次，手动同步始终可用。
     // Explicit user sync starts a fresh pass even if the automatic daily pass completed.
     const { resetFullSyncDone } = require('./pet-cache');
     resetFullSyncDone();
@@ -300,8 +300,8 @@ export function runManualFriendPetSync(): Promise<FriendPetSyncResult> {
 
 async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResult> {
     if (syncRunning) return { outcome: 'skipped', reason: 'running' };
-    // 今天被手动停止：自动轮次和手动补跑都不再执行，次日恢复
-    if (isFriendPetSyncStoppedToday()) return { outcome: 'skipped', reason: 'stopped_today' };
+    // 今天被手动停止时只拦截自动轮次；手动同步不受影响。
+    if (!manual && isFriendPetSyncStoppedToday()) return { outcome: 'skipped', reason: 'stopped_today' };
     const generation = syncGeneration;
 
     const gate: { enabled: boolean; reason: string } = manual ? { enabled: true, reason: '' } : isSyncEnabled();
@@ -360,6 +360,21 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
             roster = { friends: extractReplyFriends(reply), partial: !!reply.partial };
         }
         const accountId: string = process.env.FARM_ACCOUNT_ID || '';
+        // 护主犬缓存永久保留，只有好友确实不在完整好友列表里时才移除。
+        // partial 列表不参与清理，避免拉取不全时误删缓存。
+        if (!roster.partial) {
+            const rosterGids: Set<number> = new Set();
+            for (const friend of roster.friends) {
+                const gid: number = toNum(friend && friend.gid);
+                if (gid > 0) rosterGids.add(gid);
+            }
+            const removed: number = pruneProtectDogVerified(rosterGids);
+            if (removed > 0) {
+                log('好友', `护主犬缓存移除 ${removed} 位已不在好友列表的好友`, {
+                    module: 'friend', event: '好友宠物同步', result: 'prune', removed,
+                });
+            }
+        }
         const blacklist: Set<number> = new Set(getFriendBlacklist(accountId));
         const invalid: Set<number> = getInvalidKnownFriendGidSet();
         const pending = collectPendingFriends(roster.friends, myGid, blacklist, invalid);
@@ -570,11 +585,8 @@ export function stopFriendPetSyncForToday(): { stopped: boolean; date: string; w
     syncTimerActive = false;
     resumeCheckActive = false;
     petSyncScheduler.clearAll();
-    syncBlockedUntil = 0;
-    roundQuota = SYNC_MAX_PER_ROUND_BASE;
-    quotaRampLocked = false;
-    pacingDateKey = '';
-    log('好友', '好友宠物同步已手动停止，今日不再自动同步，次日自动恢复', {
+    // 只停自动轮次；保留当天已有的配额、退避与节奏状态，手动同步仍按原逻辑继续。
+    log('好友', '好友宠物同步已停止自动轮次，今日不再自动同步，次日自动恢复；手动同步仍可用', {
         module: 'friend', event: '好友宠物同步', result: 'skipped', reason: 'stopped_today', wasRunning,
     });
     scheduleStopResumeCheck();

@@ -204,18 +204,10 @@ function setActiveTab(value: string) {
 async function syncFriendPetsNow() {
   const accountId = currentAccountId.value
   if (!accountId || petSyncRunning.value) return
-  if (friendStore.petSyncStoppedToday) {
-    toast.info('今天的好友宠物同步已停止，明天会自动恢复')
-    return
-  }
   petSyncRunning.value = true
   try {
     const result = await friendStore.syncFriendPets(accountId)
     if (accountId !== currentAccountId.value || !result) return
-    if (result.reason === 'stopped_today') {
-      toast.info('今天的好友宠物同步已停止，明天会自动恢复')
-      return
-    }
     toast.info(`宠物同步本轮结束：确认 ${Number(result.checked) || 0} 位，待补 ${Number(result.deferred) || 0} 位`)
   }
   catch (e: any) {
@@ -235,12 +227,12 @@ async function loadPetSyncStatus(accountId: string) {
 function stopFriendPetSyncNow() {
   const accountId = currentAccountId.value
   if (!accountId || petSyncStopping.value || friendStore.petSyncStoppedToday) return
-  confirmAction('确定停止今天的好友宠物同步吗？今天不会再自动同步，明天会自动恢复。', async () => {
+  confirmAction('确定停止今天的自动同步吗？自动轮次今天不再运行，手动同步仍可用，明天会自动恢复。', async () => {
     if (accountId !== currentAccountId.value) return
     petSyncStopping.value = true
     try {
       const result = await friendStore.stopFriendPetSync(accountId)
-      toast.success(`已停止今天的好友宠物同步${result?.wasRunning ? '，当前轮次会在片刻后退出' : ''}，明天自动恢复`)
+      toast.success(`已停止今天的自动同步${result?.wasRunning ? '，当前轮次会在片刻后退出' : ''}；手动同步仍可用，明天自动恢复`)
     }
     finally {
       petSyncStopping.value = false
@@ -1044,8 +1036,8 @@ async function handleBatchAddKnownFriendGids() {
         <NButton
           secondary
           :loading="petSyncRunning"
-          :disabled="!currentAccountId || !currentAccountRunning || friendStore.petSyncStoppedToday"
-          :title="friendStore.petSyncStoppedToday ? '今天的好友宠物同步已停止，明天自动恢复' : '手动同步好友宠物'"
+          :disabled="!currentAccountId || !currentAccountRunning"
+          title="手动同步好友宠物（不受今日停止自动同步影响）"
           @click="syncFriendPetsNow"
         >
           <template #icon><span class="i-carbon-pet-image" /></template>
@@ -1056,7 +1048,7 @@ async function handleBatchAddKnownFriendGids() {
           type="error"
           :loading="petSyncStopping"
           :disabled="!currentAccountId || !currentAccountRunning || friendStore.petSyncStoppedToday"
-          :title="friendStore.petSyncStoppedToday ? '今天已停止，明天自动恢复' : '停止今天的自动同步，明天自动恢复'"
+          :title="friendStore.petSyncStoppedToday ? '今天已停止自动同步，手动同步仍可用，明天自动恢复' : '停止今天的自动同步，手动同步仍可用'"
           @click="stopFriendPetSyncNow"
         >
           <template #icon><span class="i-carbon-stop-outline" /></template>
@@ -1618,7 +1610,7 @@ async function handleBatchAddKnownFriendGids() {
     <NModal :show="showPetCacheModal" @update:show="showPetCacheModal = $event">
       <NCard class="gid-list-card" title="好友宠物缓存" :bordered="false" closable @close="showPetCacheModal = false">
         <p class="mt-0 text-sm text-gray-500 dark:text-gray-400">
-          已确认 {{ petCacheEntries.length }} 位好友有护主犬，跨日保留，每日同步直接跳过；其余好友每天重新确认。清空后会重新同步。
+          已确认 {{ petCacheEntries.length }} 位好友出现过护主犬，缓存长期保留；即使对方当前换成其它宠物也不会删除。每日同步会跳过这些好友，协助时会按回包校验当前宠物。清空后会重新同步。
         </p>
         <div class="mb-4 flex justify-end">
           <NButton type="error" secondary :loading="petCacheClearing" :disabled="petCacheEntries.length === 0" @click="clearPetCache">
@@ -1636,8 +1628,11 @@ async function handleBatchAddKnownFriendGids() {
               <div class="min-w-0">
                 <div class="truncate text-sm font-medium">{{ petCacheFriendsByGid.get(Number(entry.gid))?.name || `GID:${entry.gid}` }}</div>
                 <div class="text-xs text-gray-500">
-                  GID {{ entry.gid }} · {{ entry.state === 'protect' ? '护主犬' : entry.state === 'none' ? '无宠物' : `宠物 #${entry.dogId}` }}
+                  GID {{ entry.gid }} · 护主犬
                   <span v-if="entry.verified" class="ml-1 text-emerald-600 dark:text-emerald-400">已验证</span>
+                  <span v-if="entry.currentState && entry.currentState !== 'protect'" class="ml-1 text-amber-600 dark:text-amber-400">
+                    · 当前{{ entry.currentState === 'none' ? '无宠物' : `宠物 #${entry.currentDogId}` }}
+                  </span>
                 </div>
               </div>
               <div class="ml-3 shrink-0 text-right text-xs text-gray-500">{{ entry.date }}{{ entry.checkedAt ? ` · ${new Date(entry.checkedAt).toLocaleString()}` : '' }}</div>

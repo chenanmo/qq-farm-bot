@@ -136,10 +136,10 @@ export function recordFriendDog(friendGid: any, dogId: any): void {
     const today: string = getSystemDateKey();
     const previous: FriendDogEntry | undefined = store.get(gid);
     store.set(gid, { dogId: nextDogId, date: today, checkedAt: Date.now() });
-    // 护主犬单独记一份跨日缓存：验证过之后每日同步直接跳过这位好友。
-    // 看到别的狗或没有狗时把旧结论推翻，让它重新纳入待确认。
+    // 护主犬缓存是永久结论：验证过一次就长期保留，后续换成比熊/其它狗、或当天
+    // 再次同步到别的宠物，都只更新当天状态，不删除跨日缓存。移除只发生在用户手动
+    // 清空缓存或该好友已不在好友列表时（pruneProtectDogVerified）。
     if (nextDogId === PROTECT_DOG_ID) markProtectDogVerified(gid);
-    else unmarkProtectDogVerified(gid);
     // 同一天内狗没变就不必反复落盘，只有结论变化或首次确认才写文件
     if (!previous || previous.dogId !== nextDogId) scheduleFlush();
 }
@@ -162,6 +162,20 @@ export function getFriendDogState(friendGid: any): FriendDogState {
     if (entry) return entry.dogId === PROTECT_DOG_ID ? 'protect' : 'other';
     // 今天还没进过这位好友的农场，但历史上的护主犬结论仍然有效。
     return isProtectDogVerified(gid) ? 'protect' : 'unknown';
+}
+
+/**
+ * 协助规划专用：护主犬缓存优先。
+ *
+ * 只要历史上确认过护主犬，就允许本轮继续进入校验，哪怕当天早些时候看到的是比熊。
+ * 对方可能凌晨/上午都没换回来、下午才换回护主犬，不能按“今天见过别的狗”整天跳过。
+ * 本次到底帮不帮，由 Enter 回包的实时 dog_id 决定。
+ */
+export function getProtectAssistDogState(friendGid: any): FriendDogState {
+    const gid: number = normalizeId(friendGid);
+    if (gid <= 0) return 'unknown';
+    if (isProtectDogVerified(gid)) return 'protect';
+    return getFriendDogState(gid);
 }
 
 export function isFriendDogKnownToday(friendGid: any): boolean {
@@ -225,9 +239,29 @@ export function getFriendPetCacheStats(): { date: string; known: number; protect
     };
 }
 
-export function getFriendPetCacheEntries(): Array<{ gid: number; dogId: number; state: 'protect' | 'other' | 'none'; date: string; checkedAt: number; verified: boolean }> {
+export function getFriendPetCacheEntries(): Array<{
+    gid: number;
+    dogId: number;
+    state: 'protect' | 'other' | 'none';
+    date: string;
+    checkedAt: number;
+    verified: boolean;
+    currentDogId: number | null;
+    currentState: 'protect' | 'other' | 'none' | '';
+    currentCheckedAt: number;
+}> {
     dropStaleEntries();
-    const result: Map<number, { gid: number; dogId: number; state: 'protect' | 'other' | 'none'; date: string; checkedAt: number; verified: boolean }> = new Map();
+    const result: Map<number, {
+        gid: number;
+        dogId: number;
+        state: 'protect' | 'other' | 'none';
+        date: string;
+        checkedAt: number;
+        verified: boolean;
+        currentDogId: number | null;
+        currentState: 'protect' | 'other' | 'none' | '';
+        currentCheckedAt: number;
+    }> = new Map();
     for (const entry of getProtectDogEntries()) {
         result.set(entry.gid, {
             gid: entry.gid,
@@ -237,20 +271,25 @@ export function getFriendPetCacheEntries(): Array<{ gid: number; dogId: number; 
             checkedAt: entry.checkedAt,
             // 跨日保留的护主犬结论；每日同步会跳过这些好友。
             verified: true,
+            currentDogId: null,
+            currentState: '',
+            currentCheckedAt: 0,
         });
     }
     for (const [gid, entry] of loadCache().entries()) {
+        const existing = result.get(gid);
+        if (!existing) continue;
+        // 已确认护主犬的好友即使今天换成了别的宠物，也必须保留在缓存列表里；
+        // 当前状态单独展示，供排查“为什么本次没有协助”。
+        const currentState = (entry.dogId <= 0 ? 'none' : entry.dogId === PROTECT_DOG_ID ? 'protect' : 'other') as 'protect' | 'other' | 'none';
         result.set(gid, {
-            gid,
-            dogId: entry.dogId,
-            state: (entry.dogId <= 0 ? 'none' : entry.dogId === PROTECT_DOG_ID ? 'protect' : 'other') as 'protect' | 'other' | 'none',
-            date: entry.date,
-            checkedAt: entry.checkedAt,
-            verified: entry.dogId === PROTECT_DOG_ID,
+            ...existing,
+            currentDogId: entry.dogId,
+            currentState,
+            currentCheckedAt: entry.checkedAt,
         });
     }
-    // 跨日缓存只保留护主犬好友；当日确认的其他宠物只是内部去重依据，不展示也不落进这份列表。
-    return [...result.values()].filter(entry => entry.verified).sort((a, b) => a.gid - b.gid);
+    return [...result.values()].sort((a, b) => a.gid - b.gid);
 }
 
 export function clearFriendPetCache(): number {

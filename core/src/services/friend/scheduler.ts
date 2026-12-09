@@ -48,7 +48,7 @@ const {
     clearFriendsListCache,
 } = require('./visit-strategy');
 const { buildFriendVisitPlan } = require('./visit-plan');
-const { getFriendDogState, flushFriendPetCacheNow } = require('./pet-cache');
+const { getProtectAssistDogState, flushFriendPetCacheNow } = require('./pet-cache');
 
 // 延迟引用 pet-sync，它反向依赖本模块的 isFriendCheckRunning
 function petSyncRef(): any {
@@ -355,7 +355,9 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
             badEnabled: effectiveBadEnabled && !isBadOperationLimitReached(),
             helpAllowedForAll,
             protectDogBypassEnabled,
-            getDogState: getFriendDogState,
+            // 护主犬缓存是永久结论，不按“当天看到过别的狗”跳过：对方可能下午才换回来。
+            // 只要在缓存里就继续安排这次访问，由 Enter 回包决定这次帮不帮。
+            getDogState: getProtectAssistDogState,
             badBudget: effectiveBadEnabled ? getRemainingBadOperationTimes() : 0,
             maxBadOnlyVisits: effectiveBadEnabled ? MAX_BAD_ONLY_VISITS_PER_ROUND : 0,
             badTargetGids: effectiveBadEnabled ? new Set(getFriendBadTargets(accountId)) : new Set(),
@@ -404,8 +406,9 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
                     break;
                 }
             } else if (target.wantHelp && !target.wantSteal && stopWhenExpLimit && !canGetHelpExp) {
-                // 帮忙是这次进农场的唯一目的，但经验在本轮中途满了：不是护主犬就别进去了
-                if (!protectDogBypassEnabled || getFriendDogState(target.gid) !== 'protect') {
+                // 帮忙是这次进农场的唯一目的，但经验在本轮中途满了：
+                // 只要在护主犬缓存里就仍然进去校验，回包当前不是护主犬再跳过帮忙。
+                if (!protectDogBypassEnabled || getProtectAssistDogState(target.gid) !== 'protect') {
                     midRoundExpSkipped += 1;
                     continue;
                 }

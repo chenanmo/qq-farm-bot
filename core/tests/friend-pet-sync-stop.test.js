@@ -17,6 +17,10 @@ function stateFile() {
 
 function cleanup() {
     try { fs.rmSync(stateFile()); } catch { /* 首次运行没有文件 */ }
+    const token = crypto.createHash('sha256').update(process.env.FARM_ACCOUNT_ID, 'utf8').digest('hex');
+    for (const prefix of ['friend-pet-', 'friend-protect-dogs-']) {
+        try { fs.rmSync(getDataFile(`${prefix}${token}.json`)); } catch { /* 首次运行没有文件 */ }
+    }
 }
 
 test.after(() => {
@@ -50,4 +54,16 @@ test('手动停止只对当天生效：状态落盘，跨日后自动恢复', ()
     // 过期的停止标记会顺手清掉，不会在之后的启动里被误判
     assert.equal(JSON.parse(fs.readFileSync(stateFile(), 'utf8')).stoppedDateKey, '');
     fresh.stopFriendPetSyncTimer();
+});
+
+test('停止自动同步后手动同步仍然可用', async () => {
+    cleanup();
+    const petSync = require('../dist/services/friend/pet-sync');
+    petSync.stopFriendPetSyncTimer();
+    petSync.stopFriendPetSyncForToday();
+
+    const result = await petSync.runManualFriendPetSync();
+    // 未登录环境下会走到 not_logged_in；关键是不能再被 stopped_today 拦截。
+    assert.notEqual(result.reason, 'stopped_today');
+    petSync.stopFriendPetSyncTimer();
 });
