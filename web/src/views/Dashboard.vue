@@ -449,7 +449,7 @@ useIntervalFn(updateCountdowns, 1000)
       <div class="flex flex-1 flex-col gap-6 md:w-3/4">
         <!-- Logs -->
         <div class="flex flex-1 flex-col farm-card rounded-2xl bg-white p-5 shadow-md md:overflow-hidden dark:bg-gray-800">
-          <RunLogPanel default-module="farm" :max-logs="200" list-class="max-h-[50vh] min-h-0 flex-1" />
+          <RunLogPanel :max-logs="200" list-class="max-h-[50vh] min-h-0 flex-1" />
         </div>
       </div>
 
