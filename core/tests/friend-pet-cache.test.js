@@ -19,6 +19,7 @@ const {
     markFullSyncDone,
     getFriendPetCacheStats,
     getFriendPetCacheEntries,
+    resetFullSyncDone,
     clearFriendPetCache,
     flushFriendPetCacheNow,
     resetFriendPetCacheMemory,
@@ -158,6 +159,17 @@ test('已验证有护主犬的好友跨日跳过同步，其余好友重新确�
     const pending = collectPendingFriends(friends, 0, new Set(), new Set());
     // 6101 已确认护主犬，直接跳过；6102/6103 重新纳入每日同步。
     assert.deepEqual(pending.map(entry => entry.gid), [6102, 6103]);
+});
+
+test('手动同步只复位“今日已完成”，不清除当天已确认结论', () => {
+    recordFriendDog(8101, 90001);
+    markFullSyncDone();
+    assert.equal(isFullSyncDoneToday(), true);
+
+    resetFullSyncDone();
+    assert.equal(isFullSyncDoneToday(), false);
+    assert.equal(getFriendDogState(8101), 'other');
+    assert.equal(isFriendDogKnownToday(8101), true);
 });
 
 test('再次进入好友农场看到别的狗时只更新当天状态，不删除跨日护主犬缓存', () => {

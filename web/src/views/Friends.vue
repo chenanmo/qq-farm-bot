@@ -208,7 +208,28 @@ async function syncFriendPetsNow() {
   try {
     const result = await friendStore.syncFriendPets(accountId)
     if (accountId !== currentAccountId.value || !result) return
-    toast.info(`宠物同步本轮结束：确认 ${Number(result.checked) || 0} 位，待补 ${Number(result.deferred) || 0} 位`)
+    if (result.outcome === 'started' || result.reason === 'manual_pass_started') {
+      toast.success('已开始完整同步好友宠物，运行日志会显示进度；需要中止可点「停止同步」')
+      return
+    }
+    const checked = Number(result.checked) || 0
+    const deferred = Number(result.deferred) || 0
+    if (checked === 0 && deferred === 0) {
+      const reasonText: Record<string, string> = {
+        running: '已有宠物同步正在进行，请稍后再试',
+        gateway_cooldown: '网关冷却中，请稍后再试',
+        gateway_contention: '连接被其它任务占用，请稍后再试',
+        gateway_busy: '网关繁忙，请稍后再试',
+        friend_task_busy: '好友巡查占用中，请稍后再试',
+        not_logged_in: '账号未登录',
+        all_known: '当前没有需要重新确认的好友',
+        done_today: '今日同步已完成，无需重复执行',
+        stopped_today: '今天已停止自动同步',
+      }
+      toast.info(reasonText[String(result.reason || '')] || '宠物同步完成：没有需要确认的好友')
+      return
+    }
+    toast.info(`宠物同步本轮结束：确认 ${checked} 位，待补 ${deferred} 位`)
   }
   catch (e: any) {
     toast.error(getApiErrorMessage(e, '好友宠物同步失败'))
