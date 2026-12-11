@@ -12,14 +12,40 @@ import EmptyState from '@/components/ui/EmptyState.vue'
 import { getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useRanchStore } from '@/stores/ranch'
 import { useStatusStore } from '@/stores/status'
+import { useToastStore } from '@/stores/toast'
 
 const accountStore = useAccountStore()
 const { currentAccountId, currentAccount } = storeToRefs(accountStore)
 const { status, currentAccountConnected: isOnline } = storeToRefs(useStatusStore())
-const { state, loading } = storeToRefs(useRanchStore())
+const ranchStore = useRanchStore()
+const { state, loading } = storeToRefs(ranchStore)
+const toast = useToastStore()
 const { refresh } = useRanchLoader('overview')
 const { remainingSeconds } = useRanchClock()
 useRanchUnmountReset()
+
+const manualPatrolLoading = ref(false)
+async function runManualPatrol() {
+  const accountId = currentAccountId.value
+  if (!accountId || manualPatrolLoading.value)
+    return
+  manualPatrolLoading.value = true
+  try {
+    const result = await ranchStore.runManualPatrol(accountId)
+    if (result?.started)
+      toast.success('已开始牧场巡查，进度见运行日志')
+    else if (result?.reason === 'running')
+      toast.info('牧场巡查正在进行中，请稍候')
+    else
+      toast.info('当前没有可执行的牧场巡查')
+  }
+  catch (error: any) {
+    toast.error(error?.message || '手动巡查启动失败')
+  }
+  finally {
+    manualPatrolLoading.value = false
+  }
+}
 
 const facilities = computed<any[]>(() => sortFacilities(state.value?.facilities || []))
 const pens = computed(() => facilities.value.filter(f => f.ranch))
@@ -220,9 +246,14 @@ function facilityMeter(f: any) {
               <h3 class="flex items-center gap-2 text-lg font-display font-medium">
                 <span class="i-carbon-task" /> <span>待处理</span>
               </h3>
-              <BaseButton variant="text" size="sm" to="/ranch/personal">
-                管理动物<span class="i-carbon-chevron-right" aria-hidden="true" />
-              </BaseButton>
+              <div class="flex items-center gap-1">
+                <BaseButton variant="primary" size="sm" :loading="manualPatrolLoading" :disabled="!isOnline || manualPatrolLoading" @click="runManualPatrol">
+                  立即巡查
+                </BaseButton>
+                <BaseButton variant="text" size="sm" to="/ranch/personal">
+                  管理动物<span class="i-carbon-chevron-right" aria-hidden="true" />
+                </BaseButton>
+              </div>
             </header>
             <RanchPatrolCountdown class="mb-3" />
             <div class="grid grid-cols-2 gap-2 2xl:gap-3">

@@ -276,6 +276,8 @@ interface CheckFriendsOptions {
     onlySteal?: boolean;
     onlyBad?: boolean;
     ignoreExpLimit?: boolean;
+    /** 面板手动触发时忽略夜间静默，仅这一次执行，不改变定时任务的静默规则。 */
+    ignoreQuietHours?: boolean;
 }
 
 // 好友巡查与面板的好友天气扫描共用“进入好友农场”这一游戏状态，
@@ -304,15 +306,17 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const effectiveBadEnabled: boolean = onlyBad;
 
     const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled;
+    const ignoreQuietHours: boolean = options.ignoreQuietHours === true;
     if (isCheckingFriends || !state.gid || !hasAnyFriendOp) return false;
-    if (inFriendQuietHours()) return false;
+    if (!ignoreQuietHours && inFriendQuietHours()) return false;
 
     isCheckingFriends = true;
     checkDailyReset();
     const generation = friendLoopGeneration;
     const roundDate = getSystemDateKey();
     const canContinue = (): boolean => generation === friendLoopGeneration
-        && !!getUserState().gid && isAutomationOn('friend') && !inFriendQuietHours()
+        && !!getUserState().gid && isAutomationOn('friend')
+        && (ignoreQuietHours || !inFriendQuietHours())
         && getSystemDateKey() === roundDate && isGatewayHealthyForBusiness(getGatewayLoad());
 
     async function waitStealGap(target: any): Promise<void> {

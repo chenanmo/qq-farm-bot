@@ -151,5 +151,12 @@ export const useRanchStore = defineStore('ranch', () => {
     return submit(accountId, action, input, { direct: true }, { quiet: true })
   }
 
-  return { state, loading, busy, error, notice, receivedAt, load, reload, quote, execute, executeDirect, reset }
+  async function runManualPatrol(accountId: string) {
+    if (!accountId) return null
+    const res = await api.post('/api/ranch/manual-patrol', {}, { headers: { 'x-account-id': accountId } })
+    if (!res.data?.ok) throw new Error(getApiErrorMessage(res.data, '手动巡查启动失败'))
+    return res.data.data
+  }
+
+  return { state, loading, busy, error, notice, receivedAt, load, reload, quote, execute, executeDirect, reset, runManualPatrol }
 })

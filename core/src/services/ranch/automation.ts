@@ -176,8 +176,26 @@ function randomCheckIntervalMs(auto: RanchAutomationConfig): number {
     return (min + Math.floor(Math.random() * (max - min + 1))) * 1000;
 }
 
-async function run(options: { farmDeadline?: () => number; canContinue?: () => boolean } = {}): Promise<void> {
-    if (getRoutineState().doneToday) return;
+interface RunOptions {
+    farmDeadline?: () => number;
+    canContinue?: () => boolean;
+    /** 面板手动巡查：即使日常任务显示完成也执行一次。 */
+    force?: boolean;
+    /** 面板手动巡查：结束后恢复原来的下一次巡查时间，不改变定时器。 */
+    preserveSchedule?: boolean;
+}
+
+async function run(options: RunOptions = {}): Promise<void> {
+    const savedNextCheckAt = nextCheckAt;
+    try {
+        return await runInner(options);
+    } finally {
+        if (options.preserveSchedule) nextCheckAt = savedNextCheckAt;
+    }
+}
+
+async function runInner(options: RunOptions = {}): Promise<void> {
+    if (!options.force && getRoutineState().doneToday) return;
     const today = daily.getDateKey();
     if (dailyPhaseDateKey !== today) {
         dailyPhaseDateKey = today;

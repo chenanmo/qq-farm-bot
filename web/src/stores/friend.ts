@@ -412,6 +412,13 @@ export const useFriendStore = defineStore('friend', () => {
     return res.data.data
   }
 
+  async function runManualCheck(accountId: string, kind: 'help' | 'steal') {
+    if (!accountId || accountId !== accountStore.currentAccountId) return null
+    const res = await api.post('/api/friends/manual-check', { kind }, { headers: { 'x-account-id': accountId } })
+    if (!res.data?.ok) throw new Error(getApiErrorMessage(res.data, '手动好友任务启动失败'))
+    return res.data.data
+  }
+
   async function getFriendPetCache(accountId: string) {
     if (!accountId || accountId !== accountStore.currentAccountId) return []
     const res = await api.get('/api/friends/pet-cache', { headers: { 'x-account-id': accountId } })
@@ -858,6 +865,7 @@ export const useFriendStore = defineStore('friend', () => {
     knownFriendSettingsSaving,
     fetchFriends,
     syncFriendPets,
+    runManualCheck,
     fetchFriendPetSyncStatus,
     stopFriendPetSync,
     petSyncStoppedToday,

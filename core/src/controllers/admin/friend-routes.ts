@@ -32,6 +32,18 @@ function mountFriendRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
+    // 手动触发一轮好友帮忙/偷菜，不影响定时任务倒计时
+    app.post('/api/friends/manual-check', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const data = await ctx.provider.runManualFriendCheck(id, String(req.body?.kind || ''));
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
     // 手动停止今日的好友宠物同步：只对当天生效，次日自动恢复
     app.post('/api/friends/pet-sync/stop', async (req: Request, res: Response) => {
         const id = getAccId(ctx, req);
