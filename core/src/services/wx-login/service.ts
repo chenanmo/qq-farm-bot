@@ -1,5 +1,8 @@
 import crypto from 'node:crypto';
 import { getNativeWxLoginCode } from './native-protocol';
+const { createModuleLogger } = require('../logger');
+
+const wxLoginLogger = createModuleLogger('wx-login');
 
 const QR_CONNECT_URL = 'https://open.weixin.qq.com/connect/qrconnect';
 const QR_IMAGE_BASE = 'https://open.weixin.qq.com/connect/qrcode/';
@@ -26,6 +29,14 @@ interface HttpResult {
     status: number;
     body: Buffer;
     headers: Headers;
+}
+
+function responseBodyPreview(body: Buffer, maxLength = 600): string {
+    let text = body.toString('utf8').replace(/\s+/g, ' ').trim();
+    // 回调/凭证响应可能夹带登录凭证，日志只保留诊断信息。
+    text = text.replace(/("(?:login_buffer|access_token|refresh_token|openid|unionid|code)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED]"');
+    text = text.replace(/\b(login_buffer|access_token|refresh_token|openid|unionid|code)=[^&\s"']+/gi, '$1=[REDACTED]');
+    return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
 }
 
 function cookieHeader(cookies: Map<string, string>): string {
@@ -205,7 +216,15 @@ export class WxLoginService {
         if (!session.oauthCode) throw new Error('Waiting for scan authorization');
         const params = new URLSearchParams({ login_type: 'WX', code: session.oauthCode, state: 'web' });
         const callback = await request(`${CALLBACK_URL}?${params}`, session.cookies);
-        if (callback.status < 200 || callback.status >= 400) throw new Error(`WeChat authorization callback failed (HTTP ${callback.status})`);
+        if (callback.status < 200 || callback.status >= 400) {
+            wxLoginLogger.error('微信授权回调失败', {
+                status: callback.status,
+                uuid: session.uuid,
+                location: callback.headers.get('location') || '',
+                body: responseBodyPreview(callback.body),
+            });
+            throw new Error(`WeChat authorization callback failed (HTTP ${callback.status})`);
+        }
         const nickname = extractNickname(callback.body);
         const openid = requiredCookie(session.cookies, 'openid');
         const accessToken = requiredCookie(session.cookies, 'accesstoken');
@@ -217,10 +236,25 @@ export class WxLoginService {
             method: 'POST', body: payload,
             headers: { 'Content-Type': 'application/json', 'Ual-Access-Businessid': 'pc_yyb_auth', 'Ual-Access-Timestamp': timestamp, 'Ual-Access-Nonce': nonce, 'Ual-Access-Signature': signature },
         });
-        if (response.status < 200 || response.status >= 300) throw new Error(`Unable to obtain WeChat login buffer (HTTP ${response.status})`);
+        if (response.status < 200 || response.status >= 300) {
+            wxLoginLogger.error('微信登录凭证获取失败', {
+                status: response.status,
+                uuid: session.uuid,
+                body: responseBodyPreview(response.body),
+            });
+            throw new Error(`Unable to obtain WeChat login buffer (HTTP ${response.status})`);
+        }
         const data = JSON.parse(response.body.toString('utf8'));
         const loginBuffer = data?.code === 0 ? data?.ext_info?.list_s?.login_buffer?.value?.[0] : '';
-        if (typeof loginBuffer !== 'string' || !loginBuffer) throw new Error('WeChat login buffer response is invalid');
+        if (typeof loginBuffer !== 'string' || !loginBuffer) {
+            wxLoginLogger.error('微信登录凭证响应无效', {
+                uuid: session.uuid,
+                statusCode: Number(data?.code) || 0,
+                message: data?.message || data?.msg || '',
+                body: responseBodyPreview(response.body),
+            });
+            throw new Error('WeChat login buffer response is invalid');
+        }
         let userInfoNickname: string | undefined;
         try {
             const userInfo = await fetchUserInfo(session.cookies, openid, accessToken);
