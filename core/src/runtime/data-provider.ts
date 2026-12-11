@@ -223,6 +223,38 @@ function createDataProvider(options: DataProviderOptions) {
         forgetYishuHuanfuShareKey: (accountRef: string, gid: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'forgetYishuHuanfuShareKey', gid)
         ),
+        // 川蜀纪行 · 宠物旅行（活动 2026122501）。路由方法名与 activity-center 导出一一对应。
+        getTravelActivity: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelActivity'),
+        getTravelMap: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelMap'),
+        getTravelDiaries: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelDiaries'),
+        getTravelPass: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelPass'),
+        claimTravelPass: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelPass'),
+        placeTravelItem: (accountRef: string, input: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'placeTravelItem', input)
+        ),
+        sendTravelInvite: (accountRef: string, uid: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'sendTravelInvite', uid)
+        ),
+        acceptTravelInvite: (accountRef: string, uid: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'acceptTravelInvite', uid)
+        ),
+        refuseTravelInvite: (accountRef: string, uid: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'refuseTravelInvite', uid)
+        ),
+        claimTravelInitialItem: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelInitialItem'),
+        claimTravelLetter: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelLetter'),
+        claimTravelSettle: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelSettle'),
+        buyTravelFood: (accountRef: string, goodsId: unknown, count: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'buyTravelFood', goodsId, count)
+        ),
+        withdrawTravelDog: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'withdrawTravelDog'),
+        deployTravelDog: (accountRef: string, dogId: unknown) => callWorkerApi(resolveAccountRefId(accountRef), 'deployTravelDog', dogId),
+        unlockTravelCard: (accountRef: string, cardId: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'unlockTravelCard', cardId)
+        ),
+        getTravelCardHolders: (accountRef: string, cardId: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'getTravelCardHolders', cardId)
+        ),
         redeemGiftCode: (accountRef: string, code: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCode', code)
         ),

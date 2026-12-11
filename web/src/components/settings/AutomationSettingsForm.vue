@@ -261,6 +261,79 @@ const ranchFeedStages = [
 
         <section class="farm-card rounded-2xl p-4">
           <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-900/25 dark:text-sky-400">
+              <span class="i-carbon-earth text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                宠物旅行自动化
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
+                自动选狗出游、缺货买食物，并领取信件 / 游历结算 / 川蜀纪行奖励
+              </p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.travel_auto_enabled" class="automation-setting-item" label="开启宠物旅行自动化" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.travel_auto_start_trip" class="automation-setting-item" label="自动出游（已有旅行中的会跳过）" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.travel_auto_claim_letter" class="automation-setting-item" label="自动领取信件奖励" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.travel_auto_claim_settle" class="automation-setting-item" label="自动领取游历结算 / 日记奖励" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.travel_auto_claim_pass" class="automation-setting-item" label="自动领取川蜀纪行战令" />
+            </div>
+          </div>
+
+          <div v-if="settings.automation.travel_auto_enabled && settings.automation.travel_auto_start_trip" class="mt-3 border-t pt-3 dark:border-gray-700">
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.travel_auto_guard_swap" class="automation-setting-item" label="高加点狗在看护时自动收回并换岗" />
+              </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.travel_auto_buy_food" class="automation-setting-item" label="食物库存为 0 时自动购买" />
+              </div>
+            </div>
+            <div v-if="settings.automation.travel_auto_buy_food" class="mt-3">
+              <div class="mb-2 text-sm text-gray-800 font-medium dark:text-gray-200">
+                允许用来买食物的货币（默认只开金币）
+              </div>
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div class="automation-setting-item">
+                  <BaseSwitch v-model="settings.automation.travel_auto_buy_allow_gold" class="automation-setting-item" label="金币" />
+                </div>
+                <div class="automation-setting-item">
+                  <BaseSwitch v-model="settings.automation.travel_auto_buy_allow_coupon" class="automation-setting-item" label="点券" />
+                </div>
+                <div class="automation-setting-item">
+                  <BaseSwitch v-model="settings.automation.travel_auto_buy_allow_diamond" class="automation-setting-item" label="钻石" />
+                </div>
+              </div>
+            </div>
+            <details class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+              <summary>运行细节与出游条件</summary>
+              <p class="mt-2">
+                10 分钟检查一轮，首跑在连接就绪后约 3 分钟。先按「旅行加快 +X%」从高到低选狗：旅行中、休息中、疲劳中、未解锁、守护中的都不出游；加点最高的狗正在看护时先收回，出发成功后让另一条空闲狗接替看护。已有狗在旅行中则跳过本次出发。
+              </p>
+              <p class="mt-2">
+                食物优先选已解锁的高等级：库存为 0 时按允许的货币买 1 份，买完重读状态确认库存才出发。玩具只从有库存的里挑，全没库存就不带玩具。
+              </p>
+            </details>
+          </div>
+          <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
+            关闭后可在「个人 → 宠物 → 旅行」里手动出发与领取游历结算。
+          </p>
+        </section>
+
+        <section class="farm-card rounded-2xl p-4">
+          <div class="mb-4 flex items-start gap-3">
             <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-900/25 dark:text-amber-400">
               <span class="i-carbon-chemistry text-xl" />
             </div>

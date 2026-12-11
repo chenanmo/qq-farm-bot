@@ -1107,6 +1107,14 @@ function startHeartbeat(context: ConnectionContext): void {
             if (!isCurrentConnection(context)) return;
             heartbeat.replies += 1;
             networkEvents.emit('sessionTelemetry');
+            const recoveredMisses = heartbeatMissCount;
+            const heartbeatOutageMs = Math.max(0, performance.now() - lastHeartbeatMono);
+            if (recoveredMisses > 0) {
+                logWarn('心跳', `心跳恢复: 连续 ${recoveredMisses}/${MAX_HEARTBEAT_MISSES} 次未响应后重新收到回包，`
+                    + `静默 ${Math.round(heartbeatOutageMs / 1000)}s`, {
+                    gid: userState.gid, event: 'heartbeat_recovered', misses: recoveredMisses,
+                });
+            }
             lastHeartbeatMono = performance.now();
             heartbeatMissCount = 0;
             try {

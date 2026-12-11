@@ -70,7 +70,7 @@ const ACTIVITY_ERROR_MESSAGES: Record<string, string> = {
     '1034040': '当前这轮雷雨已经采过，下轮雷雨可再次采集',
 };
 
-function activityErrorResponse(error: any): { code: string; message: string } {
+function activityErrorResponse(error: any): { code: string; message: string, detail?: string } {
     const rawMessage = String(error?.message || error || '活动操作失败');
     const protocolCode = String(error?.code || rawMessage.match(/\bcode=(\d+)\b/)?.[1] || '');
     const friendlyMessage = ACTIVITY_ERROR_MESSAGES[protocolCode];
@@ -92,10 +92,19 @@ function activityErrorResponse(error: any): { code: string; message: string } {
     if (rawMessage.includes('不匹配的活动 ID') || rawMessage.includes('未知操作类型') || rawMessage.includes('回包缺少动态状态')) {
         return { code: 'ACTIVITY_DATA_CHANGED', message: '活动数据已经更新，请刷新页面后再试' };
     }
-    return { code: protocolCode || 'ACTIVITY_OPERATION_FAILED', message: '活动操作失败，请刷新页面后重试' };
+    // 业务错误（TRAVEL_REJECTED / TRAVEL_INPUT_INVALID 等）自带可读中文原因，
+    // 例如「启用看护被拒绝（code=1000019 卡牌碎片不足）」「宠物犬不存在」。
+    if (/[一-龥]/.test(rawMessage) && rawMessage !== '活动操作失败') {
+        return { code: protocolCode || 'ACTIVITY_OPERATION_FAILED', message: rawMessage };
+    }
+    return {
+        code: protocolCode || 'ACTIVITY_OPERATION_FAILED',
+        message: '活动操作失败，请刷新页面后重试',
+        detail: rawMessage === '活动操作失败' ? undefined : rawMessage,
+    };
 }
 
 export function handleActivityApiError(res: Response, error: any): Response {
     const result = activityErrorResponse(error);
-    return res.json({ ok: false, error: result.message, errorCode: result.code });
+    return res.json({ ok: false, error: result.message, errorCode: result.code, errorDetail: result.detail });
 }

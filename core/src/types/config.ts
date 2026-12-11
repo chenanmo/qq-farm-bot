@@ -34,6 +34,18 @@ export interface AutomationConfig extends RanchAutomationConfig {
   pet_food_auto_buy: boolean;
   /** 狗粮不足 2 天时自动使用一份狗粮（1天 > 3天 > 5天）。 */
   pet_food_auto_feed: boolean;
+  /** 宠物旅行自动化：领奖 / 出游 / 买食物 / 看护换岗，默认全开 */
+  travel_auto_enabled: boolean;
+  travel_auto_claim_letter: boolean;
+  travel_auto_claim_settle: boolean;
+  travel_auto_claim_pass: boolean;
+  travel_auto_start_trip: boolean;
+  travel_auto_buy_food: boolean;
+  /** 库存为 0 时允许用来买食物的货币：默认只开金币 */
+  travel_auto_buy_allow_gold: boolean;
+  travel_auto_buy_allow_coupon: boolean;
+  travel_auto_buy_allow_diamond: boolean;
+  travel_auto_guard_swap: boolean;
   task: boolean;
   fertilizer_gift: boolean;
   fertilizer_buy_organic: boolean;
