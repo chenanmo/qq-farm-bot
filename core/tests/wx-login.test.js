@@ -7,30 +7,30 @@ const { WxLoginService } = require('../dist/services/wx-login/service');
 test('WeChat confirm fetches user info and uses nick_name for the session nickname', async () => {
     const originalFetch = global.fetch;
     const calls = [];
+    const callbackHeaders = new Headers();
+    callbackHeaders.append('set-cookie', 'openid=openid-value; Path=/');
+    callbackHeaders.append('set-cookie', 'accesstoken=access-token-value; Path=/');
+    callbackHeaders.append('set-cookie', 'refreshtoken=refresh-token-value; Path=/');
     const responses = [
-        '{}',
-        JSON.stringify({ code: 0, ext_info: { list_s: { login_buffer: { value: ['login-buffer'] } } } }),
-        JSON.stringify({ code: 0, nick_name: 'wechat-nickname', head_img_url: 'https://example.test/avatar.jpg' }),
+        { body: '{}', headers: callbackHeaders },
+        { body: JSON.stringify({ code: 0, ext_info: { list_s: { login_buffer: { value: ['login-buffer'] } } } }), headers: new Headers() },
+        { body: JSON.stringify({ code: 0, nick_name: 'wechat-nickname', head_img_url: 'https://example.test/avatar.jpg' }), headers: new Headers() },
     ];
 
     global.fetch = async (url, init = {}) => {
         calls.push({ url: String(url), init });
-        const body = responses.shift();
-        assert.notEqual(body, undefined);
+        const response = responses.shift();
+        assert.notEqual(response, undefined);
         return {
             status: 200,
-            headers: new Headers(),
-            arrayBuffer: async () => Buffer.from(body),
+            headers: response.headers,
+            arrayBuffer: async () => Buffer.from(response.body),
         };
     };
 
     try {
         const session = {
-            cookies: new Map([
-                ['openid', 'openid-value'],
-                ['accesstoken', 'access-token-value'],
-                ['refreshtoken', 'refresh-token-value'],
-            ]),
+            cookies: new Map(),
             uuid: 'uuid',
             oauthCode: 'oauth-code',
         };
@@ -42,6 +42,8 @@ test('WeChat confirm fetches user info and uses nick_name for the session nickna
             '/pc_yyb_auth/pcyyb_get_wx_login_buffer_auth',
             '/pc_yyb/pcyyb_get_user_info',
         ]);
+        assert.equal(new Headers(calls[0].init.headers).get('cookie'), null);
+        assert.match(new Headers(calls[1].init.headers).get('cookie'), /openid=openid-value/);
         assert.equal(session.nickname, 'wechat-nickname');
         const infoHeaders = calls[2].init.headers;
         const timestamp = infoHeaders.get('Ual-Access-Timestamp');

@@ -204,9 +204,10 @@ export class WxLoginService {
         if (errcode === '403') return 'cancelled';
         if (errcode === '402') return 'expired';
         if (errcode === '405') {
-            const code = /wx_code\s*=\s*'([^']+)'/.exec(body)?.[1];
+            const code = /wx_code\s*=\s*'([^']+)'/.exec(body)?.[1]?.trim();
             if (!code) throw new Error('WeChat authorization response did not include a code');
             session.oauthCode = code;
+            wxLoginLogger.info('微信扫码授权成功', { uuid: session.uuid, codeLength: code.length });
             return 'authorized';
         }
         throw new Error('Unrecognized WeChat QR polling response');
@@ -215,16 +216,22 @@ export class WxLoginService {
     async confirm(session: WxLoginSession): Promise<{ openid: string; loginBuffer: string }> {
         if (!session.oauthCode) throw new Error('Waiting for scan authorization');
         const params = new URLSearchParams({ login_type: 'WX', code: session.oauthCode, state: 'web' });
-        const callback = await request(`${CALLBACK_URL}?${params}`, session.cookies);
+        // 回调由 yybadaccess 自己签发凭据；open.weixin.qq.com 的扫码 Cookie 属于
+        // 其它域名，带过去会让换票被判定为未授权（RC_NO_AUTH_ERR）。
+        const callbackCookies = new Map<string, string>();
+        const callback = await request(`${CALLBACK_URL}?${params}`, callbackCookies);
         if (callback.status < 200 || callback.status >= 400) {
             wxLoginLogger.error('微信授权回调失败', {
                 status: callback.status,
                 uuid: session.uuid,
+                oauthCodeLength: session.oauthCode.length,
                 location: callback.headers.get('location') || '',
                 body: responseBodyPreview(callback.body),
             });
             throw new Error(`WeChat authorization callback failed (HTTP ${callback.status})`);
         }
+        session.cookies.clear();
+        for (const [cookieName, value] of callbackCookies) session.cookies.set(cookieName, value);
         const nickname = extractNickname(callback.body);
         const openid = requiredCookie(session.cookies, 'openid');
         const accessToken = requiredCookie(session.cookies, 'accesstoken');
