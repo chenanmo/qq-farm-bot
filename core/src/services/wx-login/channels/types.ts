@@ -74,7 +74,8 @@ export interface ScanChannel {
     hostAppId: string;
     /** 没有刷新能力时，掉线只能重扫（本地面板据此提示）。 */
     canRefresh: boolean;
-    buildOAuth(): OAuthSpec;
+    /** 可能需要先做渠道激活（如应用宝的 guid 注册），允许异步。 */
+    buildOAuth(): OAuthSpec | Promise<OAuthSpec>;
     exchange(code: string, ctx: ExchangeContext): Promise<ChannelCredential>;
 }
 

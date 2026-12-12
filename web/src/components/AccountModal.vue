@@ -68,14 +68,14 @@ async function loadWxChannels() {
     wxChannels.value = list as WxScanChannel[]
     const usable = (id: string) => list.some((item: any) => item.id === id && item.available)
     if (!usable(wxChannel.value))
-      wxChannel.value = String(data.data.default_channel || list.find((item: any) => item.available)?.id || 'gameassist')
+      wxChannel.value = String(data.data.default_channel || list.find((item: any) => item.available)?.id || 'appstore')
   }
   catch {
     if (!wxChannels.value.length) {
       wxChannels.value = [
+        { id: 'appstore', label: '应用宝', description: '微信扫码 · 需小游戏权限', can_refresh: true, available: true },
         { id: 'gameassist', label: '腾讯手游助手', description: '微信扫码登录', can_refresh: true, available: true },
         { id: 'ldplayer', label: '雷电模拟器', description: '微信扫码 · 一次性票据，掉线需重扫', can_refresh: false, available: true },
-        { id: 'appstore', label: '应用宝', description: '授权入口已停用', can_refresh: true, available: false },
       ]
     }
   }
