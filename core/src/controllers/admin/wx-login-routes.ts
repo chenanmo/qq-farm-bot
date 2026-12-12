@@ -9,6 +9,8 @@ export { };
 const { createAuthRequired } = require('./middleware');
 const { listChannels, getChannel, isChannelAvailable } = require('../../services/wx-login/channels/registry');
 const store = require('../../models/store');
+const { createModuleLogger } = require('../../services/logger');
+const wxLoginRouteLogger = createModuleLogger('wx-login');
 const { getEnhancedCode, listEnhancedAccounts, testEnhancedConnection, createEnhancedQr, pollEnhancedQr, confirmEnhancedQr, cancelEnhancedQr, EnhancedError } = require('../../services/wx-login/enhanced-provider');
 
 const TARGET_APP_ID = 'wx5306c5978fdb76e4';
@@ -147,10 +149,20 @@ function mountWxLoginRoutes(app: Application, ctx: AdminContext): void {
             const result = await createEnhancedQr({
                 baseUrl: settings.enhancedBaseUrl,
                 protocolToken: settings.enhancedProtocolToken,
-                timeoutMs: qrTimeout(settings, 30_000),
+                timeoutMs: qrTimeout(settings, 50_000),
+            });
+            wxLoginRouteLogger.info('yyb 建码成功', {
+                event: 'enhanced_qr_created',
+                sessionId: result.sessionId,
+                imageLength: result.imageBase64.length,
             });
             res.json({ ok: true, data: result });
         } catch (error: any) {
+            wxLoginRouteLogger.error('yyb 建码失败', {
+                event: 'enhanced_qr_failed',
+                statusCode: Number(error?.status) || 0,
+                message: String(error?.message || error),
+            });
             enhancedErrorResponse(res, error);
         }
     });

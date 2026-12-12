@@ -140,9 +140,11 @@ async function startYybLogin() {
   wxQrUrl.value = ''
   yybLoading.value = true
   try {
-    const { data } = await api.post('/api/wx-login/enhanced/qr', {}, { timeout: 25000, skipErrorToast: true } as any)
+    const { data } = await api.post('/api/wx-login/enhanced/qr', {}, { timeout: 55000, skipErrorToast: true } as any)
     if (version !== yybFlowVersion)
       return
+    if (!data)
+      throw new Error('接口无响应（可能被反向代理超时中断），请检查网关超时设置')
     const session = data?.data
     // 后端返回驼峰（sessionId/imageBase64），兼容旧接口的蛇形字段。
     const sessionId = String(session?.sessionId || session?.session_id || '')
