@@ -144,10 +144,13 @@ async function startYybLogin() {
     if (version !== yybFlowVersion)
       return
     const session = data?.data
-    if (!data?.ok || !session?.session_id || !session?.image_base64)
+    // 后端返回驼峰（sessionId/imageBase64），兼容旧接口的蛇形字段。
+    const sessionId = String(session?.sessionId || session?.session_id || '')
+    const image = String(session?.imageBase64 || session?.image_base64 || '')
+    if (!data?.ok || !sessionId || !image)
       throw new Error(getApiErrorMessage(data, 'Enhanced 未返回二维码'))
-    yybSessionId.value = String(session.session_id)
-    wxQrUrl.value = String(session.image_base64)
+    yybSessionId.value = sessionId
+    wxQrUrl.value = image
     wxStatus.value = '等待微信扫码'
     scheduleYybPoll(yybSessionId.value, version)
   }
