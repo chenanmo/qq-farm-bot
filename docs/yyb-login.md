@@ -44,7 +44,7 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
        ◀── { code, openid } ──
 ```
 
-二维码以 base64 data URI 返回，浏览器不会去请求 Enhanced 的图片地址。
+二维码以 base64 data URI 返回，浏览器不会去请求 Enhanced 的图片地址。若 Enhanced 只返回 `image_url`（部分版本不返回 `image_base64`），后端会带 protocol token 下载图片再转 base64；两者都没有时错误里会列出实际返回字段，便于核对 Enhanced 版本。
 
 ## 4. 登录流程
 

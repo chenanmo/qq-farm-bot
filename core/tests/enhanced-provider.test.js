@@ -256,3 +256,31 @@ test('yyb 扫码会话失效给出重新获取二维码提示', async () => {
         /扫码会话已失效/,
     );
 });
+
+test('yyb 建码缺少 image_base64 时由后端带令牌拉 image_url', async () => {
+    const { createEnhancedQr } = require('../dist/services/wx-login/enhanced-provider');
+    const calls = [];
+    stubAxios((config) => {
+        calls.push({ url: String(config.url), auth: config.headers?.Authorization, responseType: config.responseType });
+        if (String(config.url).includes('/wx/qrcodeauth?as_base64=true'))
+            return ok({ code: 0, data: { session_id: 'sid-2', status: 'pending', image_url: '/wx/qrcodeauth/sid-2/image' } });
+        if (String(config.url).endsWith('/wx/qrcodeauth/sid-2/image'))
+            return { status: 200, data: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), headers: { 'content-type': 'image/jpeg' } };
+        return { status: 404, data: {}, headers: {} };
+    });
+    const qr = await createEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt' });
+    assert.equal(qr.sessionId, 'sid-2');
+    assert.match(qr.imageBase64, /^data:image\/jpeg;base64,/);
+    const imageCall = calls.find(call => call.url.endsWith('/sid-2/image'));
+    assert.equal(imageCall.auth, 'Bearer pt');
+    assert.equal(imageCall.responseType, 'arraybuffer');
+});
+
+test('yyb 建码既无内联图片也无 image_url 时提示返回字段', async () => {
+    const { createEnhancedQr } = require('../dist/services/wx-login/enhanced-provider');
+    stubAxios(() => ok({ code: 0, data: { session_id: 'sid-3', status: 'pending', qr: 'unknown-field' } }));
+    await assert.rejects(
+        () => createEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt' }),
+        /返回字段：session_id,status,qr/,
+    );
+});

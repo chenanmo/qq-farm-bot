@@ -138,6 +138,46 @@ function isEnvelope(data: any): data is { code?: number; msg?: string; message?:
     return !!data && typeof data === 'object' && !Array.isArray(data);
 }
 
+/** 下载图片字节（二维码兜底用）；令牌只发给 Enhanced。 */
+async function requestBinary(url: string, token: string | undefined, timeoutMs?: number): Promise<{ status: number; data: Buffer; contentType: string }> {
+    const headers: Record<string, string> = {};
+    if (token) headers.Authorization = `Bearer ${token}`;
+    try {
+        const response: any = await axios.request({
+            url,
+            method: 'GET',
+            headers,
+            timeout: positiveTimeout(timeoutMs),
+            validateStatus: () => true,
+            responseType: 'arraybuffer',
+        });
+        const body = response.data ? Buffer.from(response.data) : Buffer.alloc(0);
+        return {
+            status: Number(response.status) || 0,
+            data: body,
+            contentType: String(response.headers?.['content-type'] || ''),
+        };
+    } catch {
+        throw new EnhancedError('无法连接 Enhanced，请检查地址、端口和网络');
+    }
+}
+
+function imageDataUri(base64: string, contentType = ''): string {
+    const value = String(base64 || '').trim();
+    if (!value) return '';
+    if (/^data:image\//i.test(value)) return value;
+    const mime = contentType.startsWith('image/') ? contentType.split(';')[0] : 'image/jpeg';
+    return `data:${mime};base64,${value}`;
+}
+
+function pickInlineImage(data: any): string {
+    for (const key of ['image_base64', 'imageBase64', 'qr_base64', 'qrBase64', 'image']) {
+        const value = data?.[key];
+        if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return '';
+}
+
 function envelopeMessage(data: any): string {
     return String(data?.msg || data?.message || '').trim();
 }
@@ -323,9 +363,10 @@ export async function createEnhancedQr(options: {
     timeoutMs?: number;
 }): Promise<EnhancedQrSession> {
     const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    const token = String(options.protocolToken || '').trim() || undefined;
     const response = await requestJson(`${baseUrl}${QR_LOGIN_PATH}?as_base64=true`, {
         method: 'POST',
-        token: String(options.protocolToken || '').trim() || undefined,
+        token,
         body: {},
         timeoutMs: options.timeoutMs,
     });
@@ -335,8 +376,28 @@ export async function createEnhancedQr(options: {
     const data = unwrapEnvelope(response.data);
     const sessionId = String(data?.session_id || '').trim();
     if (!sessionId) throw new EnhancedError('Enhanced 未返回扫码会话，请检查 Enhanced 版本');
-    const image = String(data?.image_base64 || '').trim();
-    if (!image) throw new EnhancedError('Enhanced 未返回二维码图片');
+    // 不同 Enhanced 版本/部署返回的图片字段不一致：优先内联 base64，
+    // 没有时由后端带令牌拉 image_url 再转 base64（浏览器仍然不直连 Enhanced）。
+    let image = imageDataUri(pickInlineImage(data));
+    const imageUrl = String(data?.image_url || data?.qr_url || '').trim();
+    if (!image && imageUrl) {
+        let absolute = imageUrl;
+        try {
+            absolute = new URL(imageUrl, `${baseUrl}/`).toString();
+        } catch {
+            absolute = '';
+        }
+        if (absolute) {
+            const binary = await requestBinary(absolute, token, options.timeoutMs);
+            if (binary.status >= 200 && binary.status < 300 && binary.data.length) {
+                image = imageDataUri(binary.data.toString('base64'), binary.contentType);
+            }
+        }
+    }
+    if (!image) {
+        const fields = data && typeof data === 'object' ? Object.keys(data).join(',') : '';
+        throw new EnhancedError(`Enhanced 未返回二维码图片${fields ? `（返回字段：${fields}）` : ''}`);
+    }
     return {
         sessionId,
         imageBase64: image,
