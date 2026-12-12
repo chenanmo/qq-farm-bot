@@ -27,6 +27,9 @@ const loginSettings = ref({
   qqQrLogin: false,
   napCatEndpoint: '',
   napCatSignature: '',
+  enhancedEnabled: false,
+  enhancedBaseUrl: '',
+  enhancedRef: '',
 })
 let loginSettingsRequestVersion = 0
 const wxTaskId = ref('')
@@ -85,6 +88,188 @@ async function loadWxChannels() {
 function onWxChannelChange() {
   if (props.show && activeLoginTab.value === 'wx_qr')
     void startWxLogin()
+}
+
+// ===== yyb 登录（Enhanced 托管扫码） =====
+// 配置了 Enhanced 才可选；登录成功后把 Enhanced 账号 id 绑定到本项目账号，后续可直接取码。
+const enhancedConfigured = computed(() => loginSettingsLoaded.value
+  && loginSettings.value.enhancedEnabled
+  && !!loginSettings.value.enhancedBaseUrl.trim())
+const wxSource = ref<'scan' | 'yyb'>('scan')
+const yybLoading = ref(false)
+const yybSessionId = ref('')
+let yybPollTimer: ReturnType<typeof setTimeout> | undefined
+let yybFlowVersion = 0
+
+function stopYybFlow() {
+  yybFlowVersion += 1
+  if (yybPollTimer) {
+    clearTimeout(yybPollTimer)
+    yybPollTimer = undefined
+  }
+  const sessionId = yybSessionId.value
+  yybSessionId.value = ''
+  if (sessionId)
+    void api.post(`/api/wx-login/enhanced/qr/${sessionId}/cancel`, {}, { skipErrorToast: true } as any).catch(() => undefined)
+}
+
+function onWxSourceChange(value: 'scan' | 'yyb') {
+  if (value === 'yyb') {
+    stopWxPolling()
+    void startYybLogin()
+  }
+  else {
+    stopYybFlow()
+    void startWxLogin()
+  }
+}
+
+function scheduleYybPoll(sessionId: string, version: number) {
+  yybPollTimer = setTimeout(() => void pollYyb(sessionId, version), 1200)
+}
+
+async function startYybLogin() {
+  if (!enhancedConfigured.value) {
+    wxError.value = 'yyb 登录未配置，请先在设置中启用并填写 Enhanced 地址'
+    return
+  }
+  stopYybFlow()
+  const version = yybFlowVersion
+  wxError.value = ''
+  wxStatus.value = '正在从 Enhanced 获取二维码...'
+  wxQrUrl.value = ''
+  yybLoading.value = true
+  try {
+    const { data } = await api.post('/api/wx-login/enhanced/qr', {}, { timeout: 25000, skipErrorToast: true } as any)
+    if (version !== yybFlowVersion)
+      return
+    const session = data?.data
+    if (!data?.ok || !session?.session_id || !session?.image_base64)
+      throw new Error(getApiErrorMessage(data, 'Enhanced 未返回二维码'))
+    yybSessionId.value = String(session.session_id)
+    wxQrUrl.value = String(session.image_base64)
+    wxStatus.value = '等待微信扫码'
+    scheduleYybPoll(yybSessionId.value, version)
+  }
+  catch (e: any) {
+    if (version === yybFlowVersion) {
+      wxStatus.value = ''
+      wxError.value = getApiErrorMessage(e, '获取 YYB 二维码失败')
+    }
+  }
+  finally {
+    if (version === yybFlowVersion)
+      yybLoading.value = false
+  }
+}
+
+async function pollYyb(sessionId: string, version: number) {
+  if (version !== yybFlowVersion || !props.show)
+    return
+  try {
+    const { data } = await api.get(`/api/wx-login/enhanced/qr/${sessionId}/status`, { timeout: 50000, skipErrorToast: true } as any)
+    if (version !== yybFlowVersion)
+      return
+    const status = String(data?.data?.status || '')
+    if (status === 'pending') {
+      wxStatus.value = '等待微信扫码'
+    }
+    else if (status === 'scanned') {
+      wxStatus.value = '已扫码，请在手机上确认'
+    }
+    else if (status === 'authorized') {
+      await confirmYybLogin(sessionId, version)
+      return
+    }
+    else if (status === 'cancelled' || status === 'expired' || status === 'unknown') {
+      wxError.value = '二维码已失效，请重新获取'
+      return
+    }
+    else if (data?.ok === false) {
+      wxError.value = getApiErrorMessage(data, '扫码状态检查失败')
+      return
+    }
+    scheduleYybPoll(sessionId, version)
+  }
+  catch (e: any) {
+    if (version === yybFlowVersion) {
+      wxStatus.value = ''
+      wxError.value = getApiErrorMessage(e, '扫码状态检查失败')
+    }
+  }
+}
+
+async function confirmYybLogin(sessionId: string, version: number) {
+  wxStatus.value = '正在确认 YYB 登录...'
+  try {
+    const { data } = await api.post(`/api/wx-login/enhanced/qr/${sessionId}/confirm`, {}, { timeout: 70000, skipErrorToast: true } as any)
+    if (version !== yybFlowVersion)
+      return
+    if (!data?.ok)
+      throw new Error(getApiErrorMessage(data, 'Enhanced 确认登录失败'))
+    const account = data.data?.account || {}
+    const ref = String(account.id || '')
+    if (!ref)
+      throw new Error('Enhanced 未返回账号信息')
+    const codeRes = await api.post('/api/wx-login/enhanced/code', { ref }, { timeout: 25000, skipErrorToast: true } as any)
+    if (version !== yybFlowVersion)
+      return
+    const code = String(codeRes.data?.data?.code || '')
+    if (!codeRes.data?.ok || !code)
+      throw new Error(getApiErrorMessage(codeRes.data, 'Enhanced 未返回 code'))
+    const name = form.name.trim() || props.editData?.name || String(account.nickname || '') || ref
+    form.name = name
+    wxStatus.value = '已获取 code，正在添加账号...'
+    await addAccount({
+      name,
+      code,
+      platform: 'wx',
+      loginType: 'manual',
+      enhancedRef: ref,
+      enhancedOpenid: String(account.openid || ''),
+    }, !!props.editData)
+  }
+  catch (e: any) {
+    wxStatus.value = ''
+    wxError.value = getApiErrorMessage(e, 'YYB 登录失败')
+  }
+}
+
+/** 编辑已绑定账号时，直接用绑定的 Enhanced 账号取码，不再扫码。 */
+async function useBoundYybAccount() {
+  const ref = String(props.editData?.enhancedRef || '')
+  if (!ref) {
+    wxError.value = '当前账号没有绑定 YYB 账号'
+    return
+  }
+  wxError.value = ''
+  wxStatus.value = '正在使用已绑定 YYB 账号取码...'
+  yybLoading.value = true
+  try {
+    const { data } = await api.post('/api/wx-login/enhanced/code', { ref }, { timeout: 25000, skipErrorToast: true } as any)
+    const code = String(data?.data?.code || '')
+    if (!data?.ok || !code)
+      throw new Error(getApiErrorMessage(data, 'Enhanced 未返回 code'))
+    const name = form.name.trim() || props.editData?.name || ''
+    if (!name)
+      throw new Error('请填写账号备注')
+    wxStatus.value = '已获取 code，正在重新登录...'
+    await addAccount({
+      name,
+      code,
+      platform: 'wx',
+      loginType: 'manual',
+      enhancedRef: ref,
+      enhancedOpenid: String(props.editData?.enhancedOpenid || ''),
+    }, true)
+  }
+  catch (e: any) {
+    wxStatus.value = ''
+    wxError.value = getApiErrorMessage(e, 'YYB 取码失败')
+  }
+  finally {
+    yybLoading.value = false
+  }
 }
 
 let wxPollTimer: ReturnType<typeof setTimeout> | undefined
@@ -218,6 +403,9 @@ async function loadLoginSettings() {
       qqQrLogin: typeof data?.qqQrLogin === 'boolean' ? data.qqQrLogin : false,
       napCatEndpoint: typeof data?.napCatEndpoint === 'string' ? data.napCatEndpoint : '',
       napCatSignature: typeof data?.napCatSignature === 'string' ? data.napCatSignature : '',
+      enhancedEnabled: typeof data?.enhancedEnabled === 'boolean' ? data.enhancedEnabled : false,
+      enhancedBaseUrl: typeof data?.enhancedBaseUrl === 'string' ? data.enhancedBaseUrl : '',
+      enhancedRef: typeof data?.enhancedRef === 'string' ? data.enhancedRef : '',
     }
   }
   catch {
@@ -229,6 +417,9 @@ async function loadLoginSettings() {
       qqQrLogin: false,
       napCatEndpoint: '',
       napCatSignature: '',
+      enhancedEnabled: false,
+      enhancedBaseUrl: '',
+      enhancedRef: '',
     }
   }
   finally {
@@ -287,6 +478,7 @@ function resetWxLogin() {
   const oldTaskId = wxTaskId.value
   wxFlowVersion += 1
   stopWxPolling()
+  stopYybFlow()
   if (oldTaskId) {
     void api.delete(`/api/wx-login/tasks/${oldTaskId}`, { skipErrorToast: true } as any).catch(() => undefined)
   }
@@ -643,6 +835,7 @@ watch(() => props.show, (newVal) => {
     errorMessage.value = ''
     activeLoginTab.value = 'code'
     resetWxLogin()
+    wxSource.value = 'scan'
     void loadWxChannels()
     void loadLoginSettings()
     if (props.editData) {
@@ -659,8 +852,12 @@ watch(() => props.show, (newVal) => {
 })
 
 watch(activeLoginTab, (tab) => {
-  if (tab === 'wx_qr' && wechatQrLoginEnabled.value && !wxTaskId.value)
-    void startWxLogin()
+  if (tab === 'wx_qr' && wechatQrLoginEnabled.value && !wxTaskId.value) {
+    if (wxSource.value === 'yyb' && enhancedConfigured.value)
+      void startYybLogin()
+    else
+      void startWxLogin()
+  }
   else if (tab === 'wx_qr' && !wechatQrLoginEnabled.value)
     activeLoginTab.value = 'code'
   else if (tab === 'qq_qr' && qqQrLoginEnabled.value && !qqTaskId.value)
@@ -694,7 +891,7 @@ onBeforeUnmount(() => {
 <template>
   <NModal
     :show="show"
-    :mask-closable="!loading && !wxLoading && !qqLoading"
+    :mask-closable="!loading && !wxLoading && !yybLoading && !qqLoading"
     :close-on-esc="!loading && !wxLoading && !qqLoading"
     @update:show="value => !value && close()"
   >
@@ -702,7 +899,7 @@ onBeforeUnmount(() => {
       class="account-modal-card"
       :title="editData ? '编辑账号' : '添加账号'"
       :bordered="false"
-      :closable="!loading && !wxLoading && !qqLoading"
+      :closable="!loading && !wxLoading && !yybLoading && !qqLoading"
       @close="close"
     >
       <div class="account-modal-content dialog-scroll overflow-y-auto">
@@ -767,7 +964,25 @@ onBeforeUnmount(() => {
             placeholder="留空时使用微信昵称"
             class="farm-input"
           />
-          <div class="space-y-1.5">
+          <div>
+            <NRadioGroup v-model:value="wxSource" name="wx-login-source" :disabled="wxLoading || yybLoading" @update:value="onWxSourceChange">
+              <div class="flex gap-5">
+                <NRadio value="scan">
+                  微信扫码
+                </NRadio>
+                <NRadio value="yyb" :disabled="!enhancedConfigured">
+                  yyb登录
+                </NRadio>
+              </div>
+            </NRadioGroup>
+            <p v-if="!enhancedConfigured" class="mt-1.5 text-xs" :style="{ color: 'var(--theme-text)', opacity: 0.65 }">
+              yyb登录需先在 设置-系统设置-登录设置 中启用并填写 Enhanced 地址
+            </p>
+            <p v-else-if="wxSource === 'yyb'" class="mt-1.5 text-xs" :style="{ color: 'var(--theme-text)', opacity: 0.65 }">
+              由 Enhanced 托管扫码，登录成功后自动绑定该账号，之后可直接获取 Code。
+            </p>
+          </div>
+          <div v-if="wxSource === 'scan'" class="space-y-1.5">
             <BaseSelect
               v-model="wxChannel"
               label="扫码渠道"
@@ -788,7 +1003,7 @@ onBeforeUnmount(() => {
               <img :src="wxQrUrl" alt="微信登录二维码" class="h-52 w-52">
             </div>
             <div v-else class="h-52 w-52 flex items-center justify-center text-sm opacity-60">
-              {{ wxLoading ? '正在获取二维码...' : '二维码不可用' }}
+              {{ wxLoading || yybLoading ? '正在获取二维码...' : '二维码不可用' }}
             </div>
             <p class="text-sm" :style="{ color: 'var(--theme-text)' }">
               {{ wxStatus }}
@@ -798,7 +1013,18 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <div class="flex justify-end gap-2">
-            <BaseButton variant="outline" @click="startWxLogin">
+            <BaseButton
+              v-if="wxSource === 'yyb' && editData?.enhancedRef"
+              variant="outline"
+              :loading="yybLoading"
+              @click="useBoundYybAccount"
+            >
+              用已绑定账号取码
+            </BaseButton>
+            <BaseButton v-if="wxSource === 'scan'" variant="outline" @click="startWxLogin">
+              刷新二维码
+            </BaseButton>
+            <BaseButton v-else variant="outline" :disabled="yybLoading" @click="startYybLogin">
               刷新二维码
             </BaseButton>
             <BaseButton variant="outline" @click="close">

@@ -69,6 +69,11 @@ function getOfflineReminder(): OfflineReminder {
     return normalizeOfflineReminder(globalConfig.offlineReminder);
 }
 
+function normalizePositiveInt(value: unknown, fallback: number, min: number): number {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= min ? Math.floor(n) : fallback;
+}
+
 function normalizeLoginSettings(input: unknown): LoginSettings {
     const src: Record<string, any> = (input && typeof input === 'object') ? input as Record<string, any> : {};
     return {
@@ -76,7 +81,29 @@ function normalizeLoginSettings(input: unknown): LoginSettings {
         qqQrLogin: typeof src.qqQrLogin === 'boolean' ? src.qqQrLogin : DEFAULT_LOGIN_SETTINGS.qqQrLogin,
         napCatEndpoint: typeof src.napCatEndpoint === 'string' ? src.napCatEndpoint.trim() : DEFAULT_LOGIN_SETTINGS.napCatEndpoint,
         napCatSignature: typeof src.napCatSignature === 'string' ? src.napCatSignature.trim() : DEFAULT_LOGIN_SETTINGS.napCatSignature,
+        enhancedEnabled: typeof src.enhancedEnabled === 'boolean' ? src.enhancedEnabled : DEFAULT_LOGIN_SETTINGS.enhancedEnabled,
+        enhancedBaseUrl: typeof src.enhancedBaseUrl === 'string' ? src.enhancedBaseUrl.trim() : DEFAULT_LOGIN_SETTINGS.enhancedBaseUrl,
+        enhancedProtocolToken: typeof src.enhancedProtocolToken === 'string' ? src.enhancedProtocolToken.trim() : DEFAULT_LOGIN_SETTINGS.enhancedProtocolToken,
+        enhancedIntegrationToken: typeof src.enhancedIntegrationToken === 'string' ? src.enhancedIntegrationToken.trim() : DEFAULT_LOGIN_SETTINGS.enhancedIntegrationToken,
+        enhancedRef: typeof src.enhancedRef === 'string' ? src.enhancedRef.trim() : DEFAULT_LOGIN_SETTINGS.enhancedRef,
+        enhancedTimeoutMs: normalizePositiveInt(src.enhancedTimeoutMs, DEFAULT_LOGIN_SETTINGS.enhancedTimeoutMs || 15000, 1000),
+        enhancedMinIntervalMs: normalizePositiveInt(src.enhancedMinIntervalMs, DEFAULT_LOGIN_SETTINGS.enhancedMinIntervalMs || 3000, 0),
     };
+}
+
+/** 返回给前端时令牌只保留“是否已设置”，不返回明文。 */
+const LOGIN_TOKEN_MASK = '********';
+
+function maskLoginSettings(settings: LoginSettings): LoginSettings {
+    return {
+        ...settings,
+        enhancedProtocolToken: settings.enhancedProtocolToken ? LOGIN_TOKEN_MASK : '',
+        enhancedIntegrationToken: settings.enhancedIntegrationToken ? LOGIN_TOKEN_MASK : '',
+    };
+}
+
+function getLoginSettingsPublic(): LoginSettings {
+    return maskLoginSettings(getLoginSettings());
 }
 
 function getLoginSettings(): LoginSettings {
@@ -84,7 +111,20 @@ function getLoginSettings(): LoginSettings {
 }
 
 function setLoginSettings(cfg: Partial<LoginSettings> | undefined): LoginSettings {
-    const next = normalizeLoginSettings({ ...getLoginSettings(), ...(cfg || {}) });
+    const current = getLoginSettings();
+    const incoming: Record<string, any> = (cfg && typeof cfg === 'object') ? cfg as Record<string, any> : {};
+    // 令牌字段留空或回传掩码时保留原值，避免前端拿不到明文却把已保存的令牌冲掉。
+    const keepToken = (value: unknown) => value === undefined || value === null || value === '' || value === LOGIN_TOKEN_MASK;
+    const next = normalizeLoginSettings({
+        ...current,
+        ...incoming,
+        enhancedProtocolToken: keepToken(incoming.enhancedProtocolToken)
+            ? current.enhancedProtocolToken
+            : incoming.enhancedProtocolToken,
+        enhancedIntegrationToken: keepToken(incoming.enhancedIntegrationToken)
+            ? current.enhancedIntegrationToken
+            : incoming.enhancedIntegrationToken,
+    });
     if (next.qqQrLogin && (!next.napCatEndpoint || !next.napCatSignature)) {
         throw new Error('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名');
     }
@@ -206,6 +246,8 @@ module.exports = {
     getUI,
     setUITheme,
     getLoginSettings,
+    getLoginSettingsPublic,
+    maskLoginSettings,
     setLoginSettings,
     getOfflineReminder,
     setOfflineReminder,

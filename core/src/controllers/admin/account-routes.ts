@@ -427,9 +427,9 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                     default: getDefaultSystemConfig(),
                     current: getRuntimeConfig(),
                     timeZones: getTimeZoneOptions(),
-                    loginSettings: store.getLoginSettings
-                        ? store.getLoginSettings()
-                        : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '' },
+                    loginSettings: store.getLoginSettingsPublic
+                        ? store.getLoginSettingsPublic()
+                        : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '', enhancedEnabled: false, enhancedBaseUrl: '', enhancedProtocolToken: '', enhancedIntegrationToken: '', enhancedRef: '' },
                 },
             });
         } catch (e: any) {
@@ -439,9 +439,9 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
 
     app.get('/api/settings/login-config', (_req: Request, res: Response) => {
         try {
-            const loginSettings = store.getLoginSettings
-                ? store.getLoginSettings()
-                : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '' };
+            const loginSettings = store.getLoginSettingsPublic
+                ? store.getLoginSettingsPublic()
+                : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '', enhancedEnabled: false, enhancedBaseUrl: '', enhancedProtocolToken: '', enhancedIntegrationToken: '', enhancedRef: '' };
             res.json({ ok: true, data: loginSettings });
         } catch (e: any) {
             handleApiError(res, e);
@@ -457,9 +457,17 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                     qqQrLogin: body.qqQrLogin,
                     napCatEndpoint: body.napCatEndpoint,
                     napCatSignature: body.napCatSignature,
+                    enhancedEnabled: body.enhancedEnabled,
+                    enhancedBaseUrl: body.enhancedBaseUrl,
+                    enhancedProtocolToken: body.enhancedProtocolToken,
+                    enhancedIntegrationToken: body.enhancedIntegrationToken,
+                    enhancedRef: body.enhancedRef,
+                    enhancedTimeoutMs: body.enhancedTimeoutMs,
+                    enhancedMinIntervalMs: body.enhancedMinIntervalMs,
                 })
-                : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '' };
-            res.json({ ok: true, data: loginSettings });
+                : { wechatQrLogin: true, qqQrLogin: false, napCatEndpoint: '', napCatSignature: '', enhancedEnabled: false, enhancedBaseUrl: '', enhancedProtocolToken: '', enhancedIntegrationToken: '', enhancedRef: '' };
+            // 保存后再次脱敏，避免把令牌回给浏览器。
+            res.json({ ok: true, data: store.getLoginSettingsPublic ? store.getLoginSettingsPublic() : loginSettings });
         } catch (e: any) {
             handleApiError(res, e);
         }

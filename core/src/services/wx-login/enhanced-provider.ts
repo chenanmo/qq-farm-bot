@@ -1,0 +1,413 @@
+export {};
+
+/**
+ * 外部 Enhanced 取码。
+ *
+ * 只负责向用户自建的 YYB-Go-Enhanced 请求微信小程序 Code，不依赖本地 loginBuffer，
+ * 也不改动 Enhanced 的协议。Code 一次性且短时效：这里不缓存 Code，只记录最近一次
+ * 取码时间用于限速，并对同一 ref 的并发请求做单飞。
+ */
+const axios = require('axios').default;
+
+export const ENHANCED_TARGET_APP_ID = 'wx5306c5978fdb76e4';
+const DEFAULT_TIMEOUT_MS = 15_000;
+const DEFAULT_MIN_INTERVAL_MS = 3_000;
+const PROTOCOL_CODE_PATH = '/wxapp/getCode';
+const INTEGRATION_CODE_PATH = '/integration/actions/get-code';
+const INTEGRATION_ACCOUNTS_PATH = '/integration/accounts';
+
+export class EnhancedError extends Error {
+    readonly status: number;
+    readonly retryAfterSec: number;
+
+    constructor(message: string, status = 0, retryAfterSec = 0) {
+        super(message);
+        this.name = 'EnhancedError';
+        this.status = status;
+        this.retryAfterSec = retryAfterSec;
+    }
+}
+
+export interface EnhancedCodeResult {
+    code: string;
+    openid: string;
+}
+
+export interface EnhancedAccount {
+    id: number | string;
+    display_name: string;
+    status: string;
+    remark: string;
+    openid_masked: string;
+}
+
+/** 去尾部斜杠并只允许 http/https；地址非法时给出可读错误。 */
+export function normalizeEnhancedBaseUrl(input: unknown): string {
+    const raw = String(input || '').trim();
+    if (!raw) throw new EnhancedError('未配置 Enhanced 地址，请先在登录设置中填写');
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
+        throw new EnhancedError('Enhanced 地址格式无效，请填写完整的 http(s) 地址');
+    }
+    let parsed: URL;
+    try {
+        parsed = new URL(raw);
+    } catch {
+        throw new EnhancedError('Enhanced 地址格式无效，请填写完整的 http(s) 地址');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new EnhancedError('Enhanced 地址只支持 http 或 https');
+    }
+    return raw.replace(/\/+$/, '');
+}
+
+function positiveTimeout(value: unknown): number {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 1000 ? Math.floor(n) : DEFAULT_TIMEOUT_MS;
+}
+
+function minInterval(value: unknown): number {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : DEFAULT_MIN_INTERVAL_MS;
+}
+
+function retryAfterFrom(headers: any, data: any): number {
+    const header = Number(headers?.['retry-after']);
+    if (Number.isFinite(header) && header > 0) return Math.ceil(header);
+    const body = Number(data?.retry_after ?? data?.retryAfter);
+    return Number.isFinite(body) && body > 0 ? Math.ceil(body) : 0;
+}
+
+/** 非 2xx 状态映射为面板可读中文；不拼接令牌与响应原文。 */
+function throwForStatus(status: number, data: any, headers: any, scope: 'account' | 'qr' = 'account'): never {
+    const retryAfter = retryAfterFrom(headers, data);
+    switch (status) {
+        case 401:
+            throw new EnhancedError('Enhanced 令牌无效，请检查 protocol token / integration token', status);
+        case 403:
+            throw new EnhancedError('Enhanced 拒绝了该请求，请检查 AppID 白名单或风控状态', status);
+        case 404:
+            throw new EnhancedError(scope === 'qr'
+                ? 'Enhanced 扫码会话已失效，请重新获取二维码'
+                : 'Enhanced 中找不到该账号 ref，请检查账号 ID/OpenID', status);
+        case 409:
+            throw new EnhancedError(scope === 'qr'
+                ? 'Enhanced 扫码会话状态异常，请重新获取二维码'
+                : '该账号需要重新扫码，请先在 Enhanced 控制台处理', status);
+        case 429:
+            throw new EnhancedError(
+                retryAfter > 0 ? `Enhanced 本地限流，请 ${retryAfter} 秒后重试` : 'Enhanced 本地限流，请稍后重试',
+                status,
+                retryAfter,
+            );
+        case 502:
+            throw new EnhancedError('Enhanced 上游未返回 code，请检查目标 AppID 和账号授权状态', status);
+        case 503:
+            throw new EnhancedError('Enhanced 集成接口未启用，请配置 YYB_INTEGRATION_TOKEN', status);
+        default:
+            throw new EnhancedError(`Enhanced 请求失败（HTTP ${status}）`, status);
+    }
+}
+
+async function requestJson(url: string, options: {
+    method?: string;
+    token?: string;
+    body?: any;
+    timeoutMs?: number;
+}): Promise<{ status: number; data: any; headers: any }> {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+    let response: any;
+    try {
+        response = await axios.request({
+            url,
+            method: options.method || 'GET',
+            headers,
+            data: options.body,
+            timeout: positiveTimeout(options.timeoutMs),
+            validateStatus: () => true,
+            responseType: 'json',
+        });
+    } catch {
+        throw new EnhancedError('无法连接 Enhanced，请检查地址、端口和网络');
+    }
+    return { status: Number(response.status) || 0, data: response.data, headers: response.headers || {} };
+}
+
+function isEnvelope(data: any): data is { code?: number; msg?: string; message?: string; data?: any } {
+    return !!data && typeof data === 'object' && !Array.isArray(data);
+}
+
+function envelopeMessage(data: any): string {
+    return String(data?.msg || data?.message || '').trim();
+}
+
+/** 解析成功信封：code 必须为 0，返回 data。 */
+function unwrapEnvelope(data: any): any {
+    if (!isEnvelope(data)) {
+        throw new EnhancedError('Enhanced 返回了非 JSON，请检查地址、反向代理和 HTTPS 配置');
+    }
+    const code = Number(data.code);
+    if (data.code !== undefined && Number.isFinite(code) && code !== 0) {
+        const msg = envelopeMessage(data);
+        throw new EnhancedError(msg || `Enhanced 返回失败（code=${code}）`);
+    }
+    return data.data;
+}
+
+function extractCode(data: any): string {
+    const code = data?.result?.code;
+    return typeof code === 'string' ? code.trim() : '';
+}
+
+// 只记录最近一次取码时间与在途请求，不缓存 code。
+const lastCodeAt = new Map<string, number>();
+const inflight = new Map<string, Promise<EnhancedCodeResult>>();
+
+/** 测试辅助：清空限速与单飞状态。 */
+export function resetEnhancedState(): void {
+    lastCodeAt.clear();
+    inflight.clear();
+}
+
+export interface EnhancedCodeOptions {
+    baseUrl: string;
+    protocolToken?: string;
+    integrationToken?: string;
+    ref: string;
+    appId?: string;
+    timeoutMs?: number;
+    minIntervalMs?: number;
+}
+
+/**
+ * 获取微信小程序 Code。优先使用协议令牌的 /wxapp/getCode；
+ * 未配置协议令牌时退回集成令牌的 /integration/actions/get-code。
+ */
+export async function getEnhancedCode(options: EnhancedCodeOptions): Promise<EnhancedCodeResult> {
+    const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    const ref = String(options.ref || '').trim();
+    if (!ref) throw new EnhancedError('未指定 Enhanced 账号 ref，请选择账号或填写 ref');
+    const appId = String(options.appId || ENHANCED_TARGET_APP_ID).trim();
+    const useProtocol = !!String(options.protocolToken || '').trim();
+    const useIntegration = !!String(options.integrationToken || '').trim();
+    if (!useProtocol && !useIntegration) {
+        throw new EnhancedError('未配置 Enhanced 令牌，请填写 protocol token 或 integration token');
+    }
+    const key = `${baseUrl}|${ref}|${appId}|${useProtocol ? 'protocol' : 'integration'}`;
+    const existing = inflight.get(key);
+    if (existing) return existing;
+
+    const interval = minInterval(options.minIntervalMs);
+    const rateKey = `${baseUrl}|${ref}`;
+    const last = lastCodeAt.get(rateKey) || 0;
+    const waitMs = last + interval - Date.now();
+    if (waitMs > 0) {
+        throw new EnhancedError(`取码过于频繁，请 ${Math.ceil(waitMs / 1000)} 秒后重试`, 429, Math.ceil(waitMs / 1000));
+    }
+
+    const task = (async (): Promise<EnhancedCodeResult> => {
+        const token = useProtocol ? String(options.protocolToken) : String(options.integrationToken);
+        const path = useProtocol ? PROTOCOL_CODE_PATH : INTEGRATION_CODE_PATH;
+        const response = await requestJson(`${baseUrl}${path}`, {
+            method: 'POST',
+            token,
+            body: { ref, app_id: appId },
+            timeoutMs: options.timeoutMs,
+        });
+        if (response.status < 200 || response.status >= 300) {
+            try {
+                throwForStatus(response.status, response.data, response.headers);
+            } catch (error) {
+                // 429 按 Retry-After 退避：记录到下次允许取码的时刻。
+                if (error instanceof EnhancedError && error.status === 429 && error.retryAfterSec > 0) {
+                    lastCodeAt.set(rateKey, Date.now() + error.retryAfterSec * 1000);
+                }
+                throw error;
+            }
+        }
+        const data = unwrapEnvelope(response.data);
+        const code = extractCode(data);
+        if (!code) throw new EnhancedError('Enhanced 未返回 code，请检查目标 AppID 和账号授权状态', 502);
+        lastCodeAt.set(rateKey, Date.now());
+        const openid = String(data?.openid || '');
+        return { code, openid };
+    })().finally(() => {
+        inflight.delete(key);
+    });
+    inflight.set(key, task);
+    return task;
+}
+
+/** 拉取 Enhanced 账号列表，供前端下拉选择。 */
+export async function listEnhancedAccounts(options: {
+    baseUrl: string;
+    integrationToken: string;
+    timeoutMs?: number;
+}): Promise<{ items: EnhancedAccount[]; count: number }> {
+    const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    const token = String(options.integrationToken || '').trim();
+    if (!token) throw new EnhancedError('未配置 integration token，无法读取 Enhanced 账号列表，请先在登录设置中填写');
+    const response = await requestJson(`${baseUrl}${INTEGRATION_ACCOUNTS_PATH}`, {
+        token,
+        timeoutMs: options.timeoutMs,
+    });
+    if (response.status < 200 || response.status >= 300) {
+        throwForStatus(response.status, response.data, response.headers);
+    }
+    const data = unwrapEnvelope(response.data);
+    const rows = Array.isArray(data?.items) ? data.items : [];
+    const items: EnhancedAccount[] = rows.map((row: any) => ({
+        id: row?.id ?? '',
+        display_name: String(row?.display_name || row?.displayName || ''),
+        status: String(row?.status || ''),
+        remark: String(row?.remark || ''),
+        openid_masked: String(row?.openid_masked || row?.openidMasked || ''),
+    }));
+    return { items, count: Number(data?.count) || items.length };
+}
+
+/** 测试连接：优先用 integration token 调账号列表，失败或无令牌时探测 /health。 */
+export async function testEnhancedConnection(options: {
+    baseUrl: string;
+    token?: string;
+    timeoutMs?: number;
+}): Promise<{ ok: true; message: string }> {
+    const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    const token = String(options.token || '').trim();
+    if (token) {
+        const response = await requestJson(`${baseUrl}${INTEGRATION_ACCOUNTS_PATH}`, {
+            token,
+            timeoutMs: options.timeoutMs,
+        });
+        if (response.status < 200 || response.status >= 300) {
+            throwForStatus(response.status, response.data, response.headers);
+        }
+        const data = unwrapEnvelope(response.data);
+        const count = Number(data?.count) || (Array.isArray(data?.items) ? data.items.length : 0);
+        return { ok: true, message: `连接成功，读取到 ${count} 个 Enhanced 账号` };
+    }
+    const response = await requestJson(`${baseUrl}/health`, { timeoutMs: options.timeoutMs });
+    if (response.status >= 200 && response.status < 300) {
+        return { ok: true, message: '连接成功（未提供令牌，仅探测到 Enhanced 服务）' };
+    }
+    throwForStatus(response.status, response.data, response.headers);
+}
+
+// ===== Enhanced 扫码登录（yyb 登录） =====
+
+const QR_LOGIN_PATH = '/wx/qrcodeauth';
+
+export interface EnhancedQrSession {
+    sessionId: string;
+    imageBase64: string;
+    status: string;
+    product: string;
+}
+
+export interface EnhancedQrAccount {
+    id: string;
+    openid: string;
+    nickname: string;
+    status: string;
+}
+
+function qrUrl(baseUrl: string, sessionId: string, action: string): string {
+    return `${baseUrl}${QR_LOGIN_PATH}/${encodeURIComponent(sessionId)}/${action}`;
+}
+
+/** 创建 Enhanced 扫码会话，返回可直接展示的二维码 data URI。 */
+export async function createEnhancedQr(options: {
+    baseUrl: string;
+    protocolToken?: string;
+    timeoutMs?: number;
+}): Promise<EnhancedQrSession> {
+    const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    const response = await requestJson(`${baseUrl}${QR_LOGIN_PATH}?as_base64=true`, {
+        method: 'POST',
+        token: String(options.protocolToken || '').trim() || undefined,
+        body: {},
+        timeoutMs: options.timeoutMs,
+    });
+    if (response.status < 200 || response.status >= 300) {
+        throwForStatus(response.status, response.data, response.headers, 'qr');
+    }
+    const data = unwrapEnvelope(response.data);
+    const sessionId = String(data?.session_id || '').trim();
+    if (!sessionId) throw new EnhancedError('Enhanced 未返回扫码会话，请检查 Enhanced 版本');
+    const image = String(data?.image_base64 || '').trim();
+    if (!image) throw new EnhancedError('Enhanced 未返回二维码图片');
+    return {
+        sessionId,
+        imageBase64: image,
+        status: String(data?.status || 'pending'),
+        product: String(data?.product || ''),
+    };
+}
+
+/** 轮询扫码状态：pending / scanned / authorized / cancelled / expired。 */
+export async function pollEnhancedQr(options: {
+    baseUrl: string;
+    protocolToken?: string;
+    sessionId: string;
+    timeoutMs?: number;
+}): Promise<{ status: string }> {
+    const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    const response = await requestJson(qrUrl(baseUrl, options.sessionId, 'poll'), {
+        token: String(options.protocolToken || '').trim() || undefined,
+        timeoutMs: options.timeoutMs,
+    });
+    if (response.status < 200 || response.status >= 300) {
+        throwForStatus(response.status, response.data, response.headers, 'qr');
+    }
+    const data = unwrapEnvelope(response.data);
+    return { status: String(data?.status || 'pending') };
+}
+
+/** 确认扫码：Enhanced 保存并激活账号，返回该账号的身份信息。 */
+export async function confirmEnhancedQr(options: {
+    baseUrl: string;
+    protocolToken?: string;
+    sessionId: string;
+    timeoutMs?: number;
+}): Promise<EnhancedQrAccount> {
+    const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    const response = await requestJson(qrUrl(baseUrl, options.sessionId, 'confirm'), {
+        method: 'POST',
+        token: String(options.protocolToken || '').trim() || undefined,
+        body: {},
+        timeoutMs: options.timeoutMs,
+    });
+    if (response.status < 200 || response.status >= 300) {
+        throwForStatus(response.status, response.data, response.headers, 'qr');
+    }
+    const data = unwrapEnvelope(response.data);
+    const id = String(data?.id ?? '').trim();
+    if (!id) throw new EnhancedError('Enhanced 未返回账号信息，请刷新后重试');
+    return {
+        id,
+        openid: String(data?.openid || ''),
+        nickname: String(data?.nickname || data?.remark || ''),
+        status: String(data?.status || ''),
+    };
+}
+
+/** 取消扫码会话；失败不抛错，前端只做清理。 */
+export async function cancelEnhancedQr(options: {
+    baseUrl: string;
+    protocolToken?: string;
+    sessionId: string;
+    timeoutMs?: number;
+}): Promise<void> {
+    const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
+    try {
+        await requestJson(qrUrl(baseUrl, options.sessionId, 'cancel'), {
+            method: 'POST',
+            token: String(options.protocolToken || '').trim() || undefined,
+            body: {},
+            timeoutMs: options.timeoutMs,
+        });
+    } catch {
+        // 会话可能已经过期或被消费，取消失败不影响后续流程。
+    }
+}

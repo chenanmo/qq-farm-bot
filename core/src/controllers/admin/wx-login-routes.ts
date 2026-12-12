@@ -8,6 +8,8 @@ export { };
 
 const { createAuthRequired } = require('./middleware');
 const { listChannels, getChannel, isChannelAvailable } = require('../../services/wx-login/channels/registry');
+const store = require('../../models/store');
+const { getEnhancedCode, listEnhancedAccounts, testEnhancedConnection, createEnhancedQr, pollEnhancedQr, confirmEnhancedQr, cancelEnhancedQr, EnhancedError } = require('../../services/wx-login/enhanced-provider');
 
 const TARGET_APP_ID = 'wx5306c5978fdb76e4';
 const TASK_TTL_MS = 110_000;
@@ -54,6 +56,147 @@ function mountWxLoginRoutes(app: Application, ctx: AdminContext): void {
     // 渠道列表由注册表下发：顺序、展示名、失效标记都在后端一处维护。
     app.get('/api/wx-login/channels', (_req, res) => {
         res.json({ ok: true, data: { channels: listChannels(), default_channel: getChannel().id } });
+    });
+
+    /** Enhanced 上游失败统一转成可读错误；不返回令牌与上游原文。 */
+    function enhancedErrorResponse(res: Response, error: any) {
+        const message = String(error?.message || error || '外部取码失败');
+        const status = (error instanceof EnhancedError && error.status > 0) ? 502 : 400;
+        res.status(status).json({ ok: false, error: message });
+    }
+
+    // 外部 Enhanced 取码：不依赖 loginBuffer，直接用配置的 ref 换微信小程序 Code。
+    app.post('/api/wx-login/enhanced/code', async (req, res) => {
+        try {
+            const settings = store.getLoginSettings();
+            if (!settings?.enhancedEnabled) {
+                return res.status(400).json({ ok: false, error: '外部 Enhanced 取码未启用，请先在登录设置中开启' });
+            }
+            const body = (req.body && typeof req.body === 'object') ? req.body : {};
+            const ref = String(body.ref || settings.enhancedRef || '').trim();
+            if (!ref) return res.status(400).json({ ok: false, error: '未指定 Enhanced 账号 ref' });
+            const appId = String(body.app_id || TARGET_APP_ID);
+            const result = await getEnhancedCode({
+                baseUrl: settings.enhancedBaseUrl,
+                protocolToken: settings.enhancedProtocolToken,
+                integrationToken: settings.enhancedIntegrationToken,
+                ref,
+                appId,
+                timeoutMs: settings.enhancedTimeoutMs,
+                minIntervalMs: settings.enhancedMinIntervalMs,
+            });
+            res.json({ ok: true, data: { code: result.code, openid: result.openid, app_id: appId, source: 'enhanced' } });
+        } catch (error: any) {
+            enhancedErrorResponse(res, error);
+        }
+    });
+
+    // 测试地址/令牌；token 留空时用已保存的 integration token。
+    app.post('/api/wx-login/enhanced/test', async (req, res) => {
+        try {
+            const settings = store.getLoginSettings();
+            const body = (req.body && typeof req.body === 'object') ? req.body : {};
+            const baseUrl = String(body.baseUrl || settings.enhancedBaseUrl || '').trim();
+            const token = String(body.token || '').trim() || settings.enhancedIntegrationToken;
+            const result = await testEnhancedConnection({
+                baseUrl,
+                token,
+                timeoutMs: body.timeoutMs || settings.enhancedTimeoutMs,
+            });
+            res.json({ ok: true, data: result });
+        } catch (error: any) {
+            enhancedErrorResponse(res, error);
+        }
+    });
+
+    // 代理 Enhanced 账号列表，供前端下拉选择；只接受 integration token。
+    app.get('/api/wx-login/enhanced/accounts', async (_req, res) => {
+        try {
+            const settings = store.getLoginSettings();
+            const result = await listEnhancedAccounts({
+                baseUrl: settings.enhancedBaseUrl,
+                integrationToken: settings.enhancedIntegrationToken,
+                timeoutMs: settings.enhancedTimeoutMs,
+            });
+            res.json({ ok: true, data: result });
+        } catch (error: any) {
+            enhancedErrorResponse(res, error);
+        }
+    });
+
+    /** yyb 登录前置检查：必须已启用并配置 Enhanced 地址。 */
+    function enhancedQrSettings(res: Response) {
+        const settings = store.getLoginSettings();
+        if (!settings?.enhancedEnabled || !String(settings.enhancedBaseUrl || '').trim()) {
+            res.status(400).json({ ok: false, error: 'yyb 登录未配置，请先在登录设置中启用并填写 Enhanced 地址' });
+            return null;
+        }
+        return settings;
+    }
+
+    /** Enhanced 的 poll 会挂起最多 35s，confirm 还可能重试换票，超时要留足。 */
+    function qrTimeout(settings: any, floorMs: number): number {
+        return Math.max(Number(settings.enhancedTimeoutMs) || 0, floorMs);
+    }
+
+    // yyb 登录：由 Enhanced 生成并托管扫码，确认后 Enhanced 自动保存账号。
+    app.post('/api/wx-login/enhanced/qr', async (_req, res) => {
+        const settings = enhancedQrSettings(res);
+        if (!settings) return;
+        try {
+            const result = await createEnhancedQr({
+                baseUrl: settings.enhancedBaseUrl,
+                protocolToken: settings.enhancedProtocolToken,
+                timeoutMs: qrTimeout(settings, 30_000),
+            });
+            res.json({ ok: true, data: result });
+        } catch (error: any) {
+            enhancedErrorResponse(res, error);
+        }
+    });
+
+    app.get('/api/wx-login/enhanced/qr/:sessionId/status', async (req, res) => {
+        const settings = enhancedQrSettings(res);
+        if (!settings) return;
+        try {
+            const result = await pollEnhancedQr({
+                baseUrl: settings.enhancedBaseUrl,
+                protocolToken: settings.enhancedProtocolToken,
+                sessionId: String(req.params.sessionId || ''),
+                timeoutMs: qrTimeout(settings, 45_000),
+            });
+            res.json({ ok: true, data: result });
+        } catch (error: any) {
+            enhancedErrorResponse(res, error);
+        }
+    });
+
+    app.post('/api/wx-login/enhanced/qr/:sessionId/confirm', async (req, res) => {
+        const settings = enhancedQrSettings(res);
+        if (!settings) return;
+        try {
+            const account = await confirmEnhancedQr({
+                baseUrl: settings.enhancedBaseUrl,
+                protocolToken: settings.enhancedProtocolToken,
+                sessionId: String(req.params.sessionId || ''),
+                timeoutMs: qrTimeout(settings, 60_000),
+            });
+            res.json({ ok: true, data: { account } });
+        } catch (error: any) {
+            enhancedErrorResponse(res, error);
+        }
+    });
+
+    app.post('/api/wx-login/enhanced/qr/:sessionId/cancel', async (req, res) => {
+        const settings = enhancedQrSettings(res);
+        if (!settings) return;
+        await cancelEnhancedQr({
+            baseUrl: settings.enhancedBaseUrl,
+            protocolToken: settings.enhancedProtocolToken,
+            sessionId: String(req.params.sessionId || ''),
+            timeoutMs: settings.enhancedTimeoutMs,
+        });
+        res.json({ ok: true });
     });
 
     app.post('/api/wx-login/tasks', async (req, res) => {

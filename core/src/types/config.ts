@@ -160,6 +160,18 @@ export interface LoginSettings {
   qqQrLogin: boolean;
   napCatEndpoint: string;
   napCatSignature: string;
+  /** 启用外部 Enhanced 取码（仅微信端小程序 Code）。 */
+  enhancedEnabled: boolean;
+  enhancedBaseUrl: string;
+  /** 调 /wxapp/getCode 的协议令牌；接口返回前端时脱敏。 */
+  enhancedProtocolToken: string;
+  /** 调 /integration/* 的集成令牌；接口返回前端时脱敏。 */
+  enhancedIntegrationToken: string;
+  /** 默认账号 ref：纯数字按账号 ID/UIN，否则按 OpenID。 */
+  enhancedRef: string;
+  enhancedTimeoutMs?: number;
+  /** 同一 ref 的最小取码间隔。 */
+  enhancedMinIntervalMs?: number;
 }
 
 export interface DeviceInfo {

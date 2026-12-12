@@ -47,6 +47,13 @@ const DEFAULT_LOGIN_SETTINGS: LoginSettings = {
     qqQrLogin: false,
     napCatEndpoint: '',
     napCatSignature: '',
+    enhancedEnabled: false,
+    enhancedBaseUrl: '',
+    enhancedProtocolToken: '',
+    enhancedIntegrationToken: '',
+    enhancedRef: '',
+    enhancedTimeoutMs: 15000,
+    enhancedMinIntervalMs: 3000,
 };
 
 const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
@@ -626,6 +633,27 @@ function loadGlobalConfig(): void {
                     napCatSignature: typeof data.loginSettings.napCatSignature === 'string'
                         ? data.loginSettings.napCatSignature.trim()
                         : DEFAULT_LOGIN_SETTINGS.napCatSignature,
+                    enhancedEnabled: typeof data.loginSettings.enhancedEnabled === 'boolean'
+                        ? data.loginSettings.enhancedEnabled
+                        : DEFAULT_LOGIN_SETTINGS.enhancedEnabled,
+                    enhancedBaseUrl: typeof data.loginSettings.enhancedBaseUrl === 'string'
+                        ? data.loginSettings.enhancedBaseUrl.trim()
+                        : DEFAULT_LOGIN_SETTINGS.enhancedBaseUrl,
+                    enhancedProtocolToken: typeof data.loginSettings.enhancedProtocolToken === 'string'
+                        ? data.loginSettings.enhancedProtocolToken.trim()
+                        : DEFAULT_LOGIN_SETTINGS.enhancedProtocolToken,
+                    enhancedIntegrationToken: typeof data.loginSettings.enhancedIntegrationToken === 'string'
+                        ? data.loginSettings.enhancedIntegrationToken.trim()
+                        : DEFAULT_LOGIN_SETTINGS.enhancedIntegrationToken,
+                    enhancedRef: typeof data.loginSettings.enhancedRef === 'string'
+                        ? data.loginSettings.enhancedRef.trim()
+                        : DEFAULT_LOGIN_SETTINGS.enhancedRef,
+                    enhancedTimeoutMs: Number.isFinite(Number(data.loginSettings.enhancedTimeoutMs)) && Number(data.loginSettings.enhancedTimeoutMs) > 0
+                        ? Number(data.loginSettings.enhancedTimeoutMs)
+                        : DEFAULT_LOGIN_SETTINGS.enhancedTimeoutMs,
+                    enhancedMinIntervalMs: Number.isFinite(Number(data.loginSettings.enhancedMinIntervalMs)) && Number(data.loginSettings.enhancedMinIntervalMs) >= 0
+                        ? Number(data.loginSettings.enhancedMinIntervalMs)
+                        : DEFAULT_LOGIN_SETTINGS.enhancedMinIntervalMs,
                 };
             }
 

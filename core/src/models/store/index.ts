@@ -54,6 +54,7 @@ module.exports = {
     getUI: globalConfig.getUI,
     setUITheme: globalConfig.setUITheme,
     getLoginSettings: globalConfig.getLoginSettings,
+    getLoginSettingsPublic: globalConfig.getLoginSettingsPublic,
     setLoginSettings: globalConfig.setLoginSettings,
     getOfflineReminder: globalConfig.getOfflineReminder,
     setOfflineReminder: globalConfig.setOfflineReminder,

@@ -67,6 +67,10 @@ function normalizeAccount(raw: any): Account {
     };
     const nick = String(source.nick || '').trim();
     if (nick) account.nick = nick;
+    const enhancedRef = String(source.enhancedRef || '').trim();
+    if (enhancedRef) account.enhancedRef = enhancedRef;
+    const enhancedOpenid = String(source.enhancedOpenid || '').trim();
+    if (enhancedOpenid) account.enhancedOpenid = enhancedOpenid;
     return account;
 }
 
@@ -76,7 +80,7 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string }): Acc
     let touchedAccountId = '';
     const source: any = acc || {};
     const cleanAccount: any = {};
-    for (const key of ['id', 'name', 'code', 'platform', 'uin', 'qq', 'avatar', 'avatarUrl', 'nick']) {
+    for (const key of ['id', 'name', 'code', 'platform', 'uin', 'qq', 'avatar', 'avatarUrl', 'nick', 'enhancedRef', 'enhancedOpenid']) {
         if (source[key] !== undefined) cleanAccount[key] = source[key];
     }
     acc = cleanAccount;
@@ -97,6 +101,8 @@ function addOrUpdateAccount(acc: Partial<Account> & { avatarUrl?: string }): Acc
             uin: acc.uin ? String(acc.uin) : '',
             qq: acc.qq ? String(acc.qq) : (acc.uin ? String(acc.uin) : ''),
             avatar: acc.avatar || acc.avatarUrl || '',
+            ...(acc.enhancedRef ? { enhancedRef: String(acc.enhancedRef) } : {}),
+            ...(acc.enhancedOpenid ? { enhancedOpenid: String(acc.enhancedOpenid) } : {}),
             createdAt: Date.now(),
             updatedAt: Date.now(),
         });

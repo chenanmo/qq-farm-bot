@@ -1,5 +1,24 @@
 # 微信连接适配与掉线诊断
 
+## 2026-12-13 yyb 登录（Enhanced 托管扫码）
+
+设置 → 系统设置 → 登录设置新增「yyb登录（Enhanced 微信端）」：填写自建 YYB-Go-Enhanced 的地址与令牌后，微信扫码登录页可切换为「yyb登录」。QQ 端仍走 NapCat，不经过 Enhanced。
+
+- 扫码由 Enhanced 托管：`POST /wx/qrcodeauth`（Bearer protocol token，`as_base64=true`）建码，`GET /wx/qrcodeauth/:sid/poll` 轮询，`POST /wx/qrcodeauth/:sid/confirm` 让 Enhanced 保存并激活账号，`POST .../cancel` 取消。
+- 本项目面板接口：
+  - `POST /api/wx-login/enhanced/qr` → `{ session_id, image_base64, status }`
+  - `GET /api/wx-login/enhanced/qr/:sid/status`
+  - `POST /api/wx-login/enhanced/qr/:sid/confirm` → `{ account: { id, openid, nickname, status } }`
+  - `POST /api/wx-login/enhanced/qr/:sid/cancel`
+  - `POST /api/wx-login/enhanced/code` → `{ code, openid, app_id, source: 'enhanced' }`
+  - `GET /api/wx-login/enhanced/accounts` → Enhanced 账号列表（含存活状态）
+- 登录成功后自动绑定：账号保存 `enhancedRef`（Enhanced 账号 id）与 `enhancedOpenid`；编辑该账号时可「用已绑定账号取码」，无需重新扫码。
+- 账号卡片显示 `YYB · 存活/已失效/未检测`；存活时可用「YYB 获取最新 Code」按钮直接取码并重新登录。
+- 未配置 Enhanced 时，微信扫码登录页的 yyb登录选项不可选。
+- 令牌只存在服务端配置中；`GET /api/settings/login-config` 返回掩码 `********`，前端留空保存表示保留原令牌。
+- 同一账号 ref 做单飞与最小间隔限速（默认 3 秒），429 按 `Retry-After` 退避；Code 不缓存。
+- 错误映射：401 令牌无效、403 风控/白名单、404 ref 不存在或扫码会话失效、409 需重新扫码、429 本地限流、502 上游未返回 code、503 集成接口未启用。
+
 ## 2026-12-12 应用宝扫码链路修复（重新启用）
 
 应用宝渠道此前因 `pcyyb_oauth` 统一返回 `403 / -107` 被标记失效。经真实抓包定位，403 并非入口关闭，而是该 handler 在授权分支同时校验 5 项，缺任意一项即拒绝：

@@ -209,6 +209,7 @@ async function toggleAccount(account: any) {
 
 function handleSaved() {
   accountStore.fetchAccounts()
+  void loadEnhancedStatuses()
 }
 
 function selectAccount(account: any) {
@@ -1380,7 +1381,16 @@ const localLoginSettings = ref({
   qqQrLogin: false,
   napCatEndpoint: '',
   napCatSignature: '',
+  enhancedEnabled: false,
+  enhancedBaseUrl: '',
+  enhancedProtocolToken: '',
+  enhancedProtocolTokenSet: false,
+  enhancedIntegrationToken: '',
+  enhancedIntegrationTokenSet: false,
+  enhancedRef: '',
+  enhancedTimeoutMs: 15000,
 })
+const enhancedTesting = ref(false)
 const devicePresets = ref<any[]>([])
 const selectedPresetId = ref('')
 const timeZoneOptions = ref([
@@ -1409,11 +1419,131 @@ function normalizeSystemConfig(source: any, fallback: any) {
 }
 
 function normalizeLoginSettings(source: any) {
+  const protocolToken = typeof source?.enhancedProtocolToken === 'string' ? source.enhancedProtocolToken : ''
+  const integrationToken = typeof source?.enhancedIntegrationToken === 'string' ? source.enhancedIntegrationToken : ''
+  // 后端只返回掩码表示已设置；前端保持空值，保存时留空即保留原令牌。
+  const masked = (value: string) => value === '********'
   return {
     wechatQrLogin: typeof source?.wechatQrLogin === 'boolean' ? source.wechatQrLogin : true,
     qqQrLogin: typeof source?.qqQrLogin === 'boolean' ? source.qqQrLogin : false,
     napCatEndpoint: typeof source?.napCatEndpoint === 'string' ? source.napCatEndpoint.trim() : '',
     napCatSignature: typeof source?.napCatSignature === 'string' ? source.napCatSignature.trim() : '',
+    enhancedEnabled: typeof source?.enhancedEnabled === 'boolean' ? source.enhancedEnabled : false,
+    enhancedBaseUrl: typeof source?.enhancedBaseUrl === 'string' ? source.enhancedBaseUrl.trim() : '',
+    enhancedProtocolToken: masked(protocolToken) ? '' : protocolToken.trim(),
+    enhancedProtocolTokenSet: masked(protocolToken),
+    enhancedIntegrationToken: masked(integrationToken) ? '' : integrationToken.trim(),
+    enhancedIntegrationTokenSet: masked(integrationToken),
+    enhancedRef: typeof source?.enhancedRef === 'string' ? source.enhancedRef.trim() : '',
+    enhancedTimeoutMs: Number(source?.enhancedTimeoutMs) > 0 ? Number(source.enhancedTimeoutMs) : 15000,
+  }
+}
+
+async function handleTestEnhanced() {
+  if (!localLoginSettings.value.enhancedBaseUrl.trim()) {
+    showAlert('请先填写 Enhanced 地址', 'danger')
+    return
+  }
+  enhancedTesting.value = true
+  try {
+    const body: any = {
+      baseUrl: localLoginSettings.value.enhancedBaseUrl.trim(),
+      timeoutMs: localLoginSettings.value.enhancedTimeoutMs,
+    }
+    if (localLoginSettings.value.enhancedIntegrationToken.trim())
+      body.token = localLoginSettings.value.enhancedIntegrationToken.trim()
+    const { data } = await api.post('/api/wx-login/enhanced/test', body, { skipErrorToast: true } as any)
+    showAlert(data?.ok ? (data.data?.message || 'Enhanced 连接成功') : getApiErrorMessage(data, '连接失败'), data?.ok ? 'primary' : 'danger')
+  }
+  catch (e: any) {
+    showAlert(`连接失败: ${getApiErrorMessage(e, '无法连接 Enhanced')}`, 'danger')
+  }
+  finally {
+    enhancedTesting.value = false
+  }
+}
+
+// ===== 账号的 YYB 绑定状态 =====
+const enhancedAccountStatus = ref<Record<string, string>>({})
+const enhancedFetchingAccountId = ref('')
+const enhancedConfigured = computed(() => localLoginSettings.value.enhancedEnabled
+  && !!localLoginSettings.value.enhancedBaseUrl.trim())
+
+async function loadEnhancedStatuses() {
+  if (!enhancedConfigured.value) {
+    enhancedAccountStatus.value = {}
+    return
+  }
+  try {
+    const { data } = await api.get('/api/wx-login/enhanced/accounts', { timeout: 20000, skipErrorToast: true } as any)
+    const items = data?.ok && Array.isArray(data.data?.items) ? data.data.items : []
+    const next: Record<string, string> = {}
+    for (const item of items) {
+      if (item?.id !== undefined && item?.id !== null)
+        next[String(item.id)] = String(item.status || '')
+    }
+    enhancedAccountStatus.value = next
+  }
+  catch {
+    // 读取失败不影响账号管理，按钮仍可手动尝试取码。
+  }
+}
+
+function enhancedStatusLabel(ref: string) {
+  const status = enhancedAccountStatus.value[String(ref || '')]
+  if (!status)
+    return '未检测'
+  if (status === 'alive')
+    return '存活'
+  if (status === 'expired')
+    return '已失效'
+  return status
+}
+
+function enhancedStatusClass(ref: string) {
+  const status = enhancedAccountStatus.value[String(ref || '')]
+  if (status === 'alive')
+    return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
+  if (status === 'expired')
+    return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+  return 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
+}
+
+async function fetchEnhancedCodeForAccount(account: any) {
+  const ref = String(account?.enhancedRef || '')
+  if (!ref || !enhancedConfigured.value)
+    return
+  const status = enhancedAccountStatus.value[ref]
+  if (status && status !== 'alive') {
+    showAlert(`YYB 账号当前状态为「${enhancedStatusLabel(ref)}」，请重新扫码绑定`, 'danger')
+    return
+  }
+  enhancedFetchingAccountId.value = String(account.id || '')
+  try {
+    const { data } = await api.post('/api/wx-login/enhanced/code', { ref }, { timeout: 25000, skipErrorToast: true } as any)
+    const code = String(data?.data?.code || '')
+    if (!data?.ok || !code)
+      throw new Error(getApiErrorMessage(data, 'Enhanced 未返回 code'))
+    const res = await api.post('/api/accounts', {
+      id: account.id,
+      name: account.name,
+      code,
+      platform: 'wx',
+      loginType: 'manual',
+      enhancedRef: ref,
+      enhancedOpenid: account.enhancedOpenid || '',
+    } as any)
+    if (!res.data?.ok)
+      throw new Error(getApiErrorMessage(res.data, '更新账号失败'))
+    await accountStore.fetchAccounts()
+    await loadEnhancedStatuses()
+    showAlert('已获取最新 Code，账号正在重新登录', 'primary')
+  }
+  catch (e: any) {
+    showAlert(getApiErrorMessage(e, 'YYB 取码失败'), 'danger')
+  }
+  finally {
+    enhancedFetchingAccountId.value = ''
   }
 }
 
@@ -1458,6 +1588,7 @@ async function loadSystemConfig() {
       localLoginSettings.value = normalizeLoginSettings(data.data.loginSettings)
       savedSystemConfigSnapshot.value = JSON.stringify(localSystemConfig.value)
       savedLoginSettingsSnapshot.value = JSON.stringify(localLoginSettings.value)
+      void loadEnhancedStatuses()
     }
   }
   catch (e) {
@@ -1472,6 +1603,10 @@ async function handleSaveLoginSettings() {
   if (localLoginSettings.value.qqQrLogin
     && (!localLoginSettings.value.napCatEndpoint.trim() || !localLoginSettings.value.napCatSignature.trim())) {
     showAlert('开启 QQ 扫码登录前，请配置 NapCat 接口地址和接口签名', 'danger')
+    return
+  }
+  if (localLoginSettings.value.enhancedEnabled && !localLoginSettings.value.enhancedBaseUrl.trim()) {
+    showAlert('开启 yyb登录前，请填写 Enhanced 地址', 'danger')
     return
   }
   loginSettingsSaving.value = true
@@ -1903,6 +2038,14 @@ onBeforeUnmount(() => {
                       <span class="truncate text-xs text-gray-500 sm:text-sm">
                         {{ acc.uin || '未绑定' }}
                       </span>
+                      <span
+                        v-if="acc.enhancedRef"
+                        class="rounded px-1.5 py-0.5 text-[10px] leading-tight font-medium"
+                        :class="enhancedStatusClass(acc.enhancedRef)"
+                        :title="`YYB 账号 ${acc.enhancedRef}`"
+                      >
+                        YYB · {{ enhancedStatusLabel(acc.enhancedRef) }}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1933,6 +2076,16 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="flex flex-1 justify-end gap-1 sm:flex-initial sm:gap-2">
+                  <BaseButton
+                    v-if="enhancedConfigured && acc.enhancedRef"
+                    variant="ghost"
+                    class="min-h-[36px] min-w-[36px] !p-2"
+                    :loading="enhancedFetchingAccountId === String(acc.id)"
+                    title="YYB 获取最新 Code"
+                    @click="fetchEnhancedCodeForAccount(acc)"
+                  >
+                    <span class="i-carbon-qr-code" />
+                  </BaseButton>
                   <BaseButton
                     variant="ghost"
                     class="min-h-[36px] min-w-[36px] !p-2"
@@ -2509,6 +2662,47 @@ onBeforeUnmount(() => {
                     type="password"
                     placeholder="请输入 NapCat 接口签名"
                   />
+                </div>
+
+                <div class="mt-4 border border-gray-200 rounded-lg bg-gray-50/70 p-4 dark:border-gray-700 dark:bg-gray-900/30">
+                  <div class="flex items-center justify-between gap-3">
+                    <BaseSwitch v-model="localLoginSettings.enhancedEnabled" label="yyb登录（Enhanced 微信端）" />
+                    <BaseButton
+                      v-if="localLoginSettings.enhancedEnabled"
+                      variant="outline"
+                      size="sm"
+                      :loading="enhancedTesting"
+                      @click="handleTestEnhanced"
+                    >
+                      测试连接
+                    </BaseButton>
+                  </div>
+                  <div v-if="localLoginSettings.enhancedEnabled" class="grid grid-cols-1 mt-3 gap-3 sm:grid-cols-2">
+                    <BaseInput
+                      v-model="localLoginSettings.enhancedBaseUrl"
+                      label="Enhanced 地址"
+                      type="text"
+                      placeholder="http://192.168.1.10:8000"
+                    />
+                    <BaseInput
+                      v-model="localLoginSettings.enhancedRef"
+                      label="默认账号 ref"
+                      type="text"
+                      placeholder="账号数字 ID 或 OpenID"
+                    />
+                    <BaseInput
+                      v-model="localLoginSettings.enhancedProtocolToken"
+                      label="Protocol Token"
+                      type="password"
+                      :placeholder="localLoginSettings.enhancedProtocolTokenSet ? '已设置，留空保持不变' : '调用 /wxapp/getCode 的令牌'"
+                    />
+                    <BaseInput
+                      v-model="localLoginSettings.enhancedIntegrationToken"
+                      label="Integration Token"
+                      type="password"
+                      :placeholder="localLoginSettings.enhancedIntegrationTokenSet ? '已设置，留空保持不变' : '调用 /integration/* 的令牌'"
+                    />
+                  </div>
                 </div>
 
                 <div class="mt-3 flex justify-end border-t pt-3 dark:border-gray-700">

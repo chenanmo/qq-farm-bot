@@ -3,6 +3,7 @@ import { getChannel, isChannelAvailable } from './channels/registry';
 import type { ChannelCredential, ChannelId, ScanChannel } from './channels/types';
 import { ChannelExchangeError } from './channels/types';
 import { getNativeWxLoginCode } from './native-protocol';
+import { getEnhancedCode } from './enhanced-provider';
 const { createModuleLogger } = require('../logger');
 
 const wxLoginLogger = createModuleLogger('wx-login');
@@ -133,6 +134,36 @@ export class WxLoginService {
     async issueCode(session: WxLoginSession | Pick<WxLoginSession, 'loginBuffer'>, appId: string): Promise<string> {
         if (!session.loginBuffer) throw new Error('WeChat login session has not been confirmed');
         return getNativeWxLoginCode(session.loginBuffer, appId);
+    }
+
+    /**
+     * 按来源取码：默认仍走本地 loginBuffer + native 取码；
+     * enhanced 走用户自建 Enhanced，不依赖 loginBuffer。
+     */
+    async issueCodeFromSource(
+        source: 'native' | 'enhanced' | string,
+        session: WxLoginSession | Pick<WxLoginSession, 'loginBuffer'> | null,
+        appId: string,
+        options: { ref?: string } = {},
+    ): Promise<string> {
+        if (source !== 'enhanced') {
+            if (!session) throw new Error('WeChat login session has not been confirmed');
+            return this.issueCode(session, appId);
+        }
+        const settings = require('../../models/store').getLoginSettings();
+        if (!settings?.enhancedEnabled) throw new Error('外部 Enhanced 取码未启用，请先在登录设置中开启');
+        const ref = String(options.ref || settings.enhancedRef || '').trim();
+        if (!ref) throw new Error('未指定 Enhanced 账号 ref');
+        const result = await getEnhancedCode({
+            baseUrl: settings.enhancedBaseUrl,
+            protocolToken: settings.enhancedProtocolToken,
+            integrationToken: settings.enhancedIntegrationToken,
+            ref,
+            appId,
+            timeoutMs: settings.enhancedTimeoutMs,
+            minIntervalMs: settings.enhancedMinIntervalMs,
+        });
+        return result.code;
     }
 
     destroy(session: WxLoginSession): void {
