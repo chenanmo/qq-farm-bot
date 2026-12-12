@@ -75,15 +75,15 @@ const restingDog = computed(() => dogs.value.find(dog => isResting(dog) && !dog.
 const runningDogName = computed(() => runningDog.value?.name || trip.value?.dogName || '宠物')
 /** 顶部标题与副标题：直接说清「哪只狗在旅行/在家」，不再出现 90002 这种编号 */
 /**
- * 同行好友：服务端只给人数（TravelData 11.4），名单来自 ListSentInvites 的 state=6 行。
- * 接受邀请的一方常常没有 sent 行，这时只显示「同行中 N 人」。
+ * 同行好友：只认服务端实时下发的当前行程同行名单（TravelData.field 11），
+ * 双向生效——你邀请被接受、别人邀请你被接受都在这里。
+ * 不用好友列表（ListSentInvites）兜底：state=6 是持久结伴标记，单人出行时会误展示。
  */
 const mates = computed(() => props.activity?.invites?.companions ?? [])
-const companionCount = computed(() => props.activity?.invites?.companionCount ?? 0)
-/** 结伴出发：人数 > 0 就算，名单缺失也不影响判断 */
-const isCoop = computed(() => companionCount.value > 0 || mates.value.length > 0)
+const companionCount = computed(() => mates.value.length)
+/** 结伴出发：名单非空就算 */
+const isCoop = computed(() => mates.value.length > 0)
 const crewLabel = computed(() => isCoop.value ? '同行中' : '旅行中')
-const missingMates = computed(() => Math.max(0, companionCount.value - mates.value.length))
 
 /** 未出行时「宠物」栏显示当前选中的那只，出行中显示真正在路上的那只 */
 const selectedDogName = computed(() => dogs.value.find(dog => dog.id === dogId.value)?.name || '—')
@@ -165,6 +165,14 @@ const heroSubtitle = computed(() => {
   return '选好食物和玩具就能出发'
 })
 
+/** 用户手动选过玩具（含取消）后就不再自动覆盖，尊重用户「不带玩具」的选择。
+ *  必须声明在下面 watch 之前：immediate 回调 setup 时同步执行，声明靠后会触发 TDZ 报错。 */
+let toyTouched = false
+function toggleToy(id: string) {
+  toyTouched = true
+  toyId.value = toyId.value === id ? '' : id
+}
+
 watch(() => props.activity, (value) => {
   if (!value) {
     return
@@ -174,7 +182,7 @@ watch(() => props.activity, (value) => {
       || value.foods.find(food => food.owned > 0)?.id
       || ''
   }
-  if (!toyId.value || !(Number(value.toys.find(toy => toy.id === toyId.value)?.count ?? 0) > 0)) {
+  if (!toyTouched && (!toyId.value || !(Number(value.toys.find(toy => toy.id === toyId.value)?.count ?? 0) > 0))) {
     toyId.value = value.toys.find(toy => Number(toy.count) > 0)?.id || ''
   }
   if (!dogId.value || dogBlocked(value.dogs.find(dog => dog.id === dogId.value)).value) {
@@ -292,6 +300,7 @@ const expPercent = computed(() => {
 })
 
 const selectedFood = computed<TravelFoodDto | null>(() => foods.value.find(food => food.id === foodId.value) || null)
+const selectedToy = computed(() => toys.value.find(toy => toy.id === toyId.value) || null)
 /** 服务端 place_max 是单次可投入上限，同时不能超过库存。 */
 const maxPortion = computed(() => {
   const food = selectedFood.value
@@ -438,16 +447,27 @@ const VISIBLE_LIMIT = 8
 
 /**
  * 好友状态位：实测 ListSentInvites 的 entry.field 5。
- * 1 可邀请 / 3 好友旅行中 / 4 疲劳中 / 6 已同行（客户端没有静态枚举表，文案硬编码）。
+ * 1 可邀请 / 3 好友旅行中 / 4 疲劳中 / 6 已结伴（客户端没有静态枚举表，文案硬编码）。
+ *
+ * 注意 6 不等于「本次行程正在同游」：抓包三份里 state=6 与 GetTravelInfo 的同行名单零交集，
+ * 实时数据也出现过 companions 为空、好友仍标 6 的情况——它是「已结为搭子」的持久关系，
+ * 本活动内不可重复邀请，但和本次是否真的同行无关。是否同行只认名单（field 11）。
  */
 const FRIEND_STATE = { INVITABLE: 1, TRAVELING: 3, FATIGUED: 4, COMPANION: 6 }
 
-function inviteState(state: number) {
-  if (state === FRIEND_STATE.COMPANION)
-    return '已同行'
-  if (state === FRIEND_STATE.TRAVELING)
+/** 该好友是否真的在本次行程的同行名单里（你邀请被接受 / 别人邀请你被接受都会进这里）。 */
+function isMate(uid: string | number) {
+  return mates.value.some(mate => String(mate.uid) === String(uid))
+}
+
+function inviteState(row: TravelInviteDto) {
+  if (row.pending)
+    return '已邀请'
+  if (row.state === FRIEND_STATE.COMPANION)
+    return isMate(row.uid) ? '同行中' : '已结伴'
+  if (row.state === FRIEND_STATE.TRAVELING)
     return '旅行中'
-  if (state === FRIEND_STATE.FATIGUED)
+  if (row.state === FRIEND_STATE.FATIGUED)
     return '疲劳中'
   return '不可邀请'
 }
@@ -611,7 +631,6 @@ function submitInvite() {
             <img v-if="mate.avatar" :src="mate.avatar" alt="">
             <template v-else>{{ (mate.nickname || '友').slice(0, 1) }}</template>
           </span>
-          <span v-if="missingMates > 0" class="crew__more">+{{ missingMates }}</span>
         </span>
         <span class="crew__who">{{ isCoop ? `我 + ${companionCount} 位好友` : '只有我' }}</span>
       </div>
@@ -725,6 +744,7 @@ function submitInvite() {
         </button>
       </div>
 
+      <div class="picker__grid">
       <div class="field">
         <div class="field__head">
           <span class="field__title">食物<em>必选</em></span>
@@ -772,9 +792,8 @@ function submitInvite() {
             >购买</button>
           </div>
         </div>
-      </div>
 
-      <div v-if="selectedFood" class="portion">
+        <div v-if="selectedFood" class="portion">
         <div class="portion__label">
           <b>{{ selectedFood.name }}</b>
           <small>单份 {{ durationShort(selectedFood.travelMinutes) }} · 最多 {{ maxPortion }} 份</small>
@@ -792,6 +811,7 @@ function submitInvite() {
           <span>行程时长</span>
           <b>{{ durationText(totalMinutes * 60) }}</b>
         </div>
+        </div>
       </div>
 
       <div class="field">
@@ -807,7 +827,8 @@ function submitInvite() {
             class="pick pick--sm"
             :class="{ 'pick--on': toyId === toy.id, 'pick--off': Number(toy.count) <= 0 }"
             :disabled="Number(toy.count) <= 0"
-            @click="toyId = toy.id"
+            :title="toyId === toy.id ? '再次点击取消带玩具' : ''"
+            @click="toggleToy(toy.id)"
           >
             <span class="pick__art">
               <img v-if="toy.image" :src="travelAsset(toy.image)" alt="" loading="lazy">
@@ -911,8 +932,19 @@ function submitInvite() {
           </div>
         </div>
       </div>
+      </div>
 
       <div class="picker__foot">
+        <div class="picker__summary">
+          <template v-if="selectedFood && selectedDogName !== '—'">
+            <em class="picker__chip">{{ selectedFood.name }} ×{{ foodCount }}</em>
+            <em v-if="selectedToy" class="picker__chip">{{ selectedToy.name }}</em>
+            <em v-else class="picker__chip picker__chip--muted">不带玩具</em>
+            <em class="picker__chip">{{ selectedDogName }}</em>
+            <em class="picker__chip picker__chip--time">{{ durationText(totalMinutes * 60) }}</em>
+          </template>
+          <span v-else class="picker__summary-empty">选好食物和狗狗就能出发</span>
+        </div>
         <button
           type="button"
           class="picker__go"
@@ -1056,7 +1088,7 @@ function submitInvite() {
                   </small>
                 </div>
                 <button
-                  v-if="row.state === FRIEND_STATE.INVITABLE"
+                  v-if="row.state === FRIEND_STATE.INVITABLE && !row.pending"
                   type="button"
                   class="mini mini--primary mini--invite"
                   :disabled="inviteBlocked()"
@@ -1065,6 +1097,13 @@ function submitInvite() {
                 >
                   {{ busy.invite ? '邀请中…' : '邀请同游' }}
                 </button>
+                <span
+                  v-else-if="row.pending"
+                  class="person__state person__state--pending"
+                  title="邀请已发出，等待好友响应；对方接受后本次行程才会计入同行"
+                >
+                  已邀请
+                </span>
                 <span
                   v-else-if="row.state === FRIEND_STATE.TRAVELING"
                   class="person__state person__state--busy"
@@ -1078,8 +1117,12 @@ function submitInvite() {
                 >
                   疲劳中
                 </span>
-                <span v-else class="person__state person__state--done">
-                  {{ inviteState(row.state) }}
+                <span
+                  v-else
+                  class="person__state person__state--done"
+                  :title="isMate(row.uid) ? '正在与你同游本次行程' : '已接受过同游邀请，成为结伴好友，本活动内不可重复邀请'"
+                >
+                  {{ inviteState(row) }}
                 </span>
               </li>
             </ul>
@@ -1765,6 +1808,49 @@ function submitInvite() {
 .field {
   margin-bottom: 14px;
 }
+/* 三栏并排：食物 | 玩具 | 宠物犬，同屏看完三类选项，选择动线从滚动变左→右 */
+.picker__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.92fr) minmax(0, 1.3fr);
+  gap: 14px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+.picker__grid .field {
+  margin-bottom: 0;
+}
+.picker__grid .picks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 396px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.picker__grid .pick {
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+.picker__grid .pick__art {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+}
+.picker__grid .portion {
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
+}
+@media (max-width: 1024px) {
+  .picker__grid {
+    grid-template-columns: 1fr;
+  }
+  .picker__grid .picks {
+    max-height: none;
+    overflow-y: visible;
+  }
+}
 .field__head {
   display: flex;
   align-items: baseline;
@@ -2132,12 +2218,53 @@ function submitInvite() {
   background: var(--ui-surface-soft);
   cursor: not-allowed;
 }
+/* 出发条吸底：无论滚到哪里都能看到本次选择并一键出发 */
 .picker__foot {
+  position: sticky;
+  bottom: 10px;
+  z-index: 6;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-top: 4px;
+  padding: 9px 10px 9px 14px;
+  border: 1px solid color-mix(in srgb, var(--chuanshu-accent) 26%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--ui-surface, #fff) 90%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 30px rgba(31, 41, 51, 0.16);
+}
+.picker__summary {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.picker__chip {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--chuanshu-accent);
+  background: color-mix(in srgb, var(--chuanshu-accent) 12%, transparent);
+  white-space: nowrap;
+}
+.picker__chip--muted {
+  color: var(--ui-subtle);
+  font-weight: 500;
+  background: var(--ui-surface-soft);
+}
+.picker__chip--time {
+  background: transparent;
+  border: 1px dashed color-mix(in srgb, var(--chuanshu-accent) 40%, transparent);
+}
+.picker__summary-empty {
+  font-size: 12px;
+  color: var(--ui-subtle);
 }
 .picker__go {
   margin-left: auto;
@@ -2310,6 +2437,16 @@ function submitInvite() {
 }
 .person__state--done {
   color: var(--ui-primary);
+}
+/* 已邀请待响应：和「可邀请」明显区分，提示邀请已发出但还没结伴 */
+.person__state--pending {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px dashed var(--ui-border);
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--ui-muted);
+  white-space: nowrap;
 }
 .person__state--busy {
   flex: none;
