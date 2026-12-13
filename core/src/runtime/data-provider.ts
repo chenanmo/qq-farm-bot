@@ -225,6 +225,9 @@ function createDataProvider(options: DataProviderOptions) {
         ),
         // 川蜀纪行 · 宠物旅行（活动 2026122501）。路由方法名与 activity-center 导出一一对应。
         getTravelActivity: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelActivity'),
+        getTravelTrip: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelTrip'),
+        getTravelMemory: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelMemory'),
+        getTravelInvites: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelInvites'),
         getTravelMap: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelMap'),
         getTravelDiaries: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelDiaries'),
         getTravelPass: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelPass'),
@@ -237,9 +240,6 @@ function createDataProvider(options: DataProviderOptions) {
         ),
         acceptTravelInvite: (accountRef: string, uid: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'acceptTravelInvite', uid)
-        ),
-        refuseTravelInvite: (accountRef: string, uid: unknown) => (
-            callWorkerApi(resolveAccountRefId(accountRef), 'refuseTravelInvite', uid)
         ),
         claimTravelInitialItem: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelInitialItem'),
         claimTravelLetter: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelLetter'),
@@ -254,6 +254,26 @@ function createDataProvider(options: DataProviderOptions) {
         ),
         getTravelCardHolders: (accountRef: string, cardId: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'getTravelCardHolders', cardId)
+        ),
+        /** 明信片社交（CardBookService）：收件箱与赠卡/求卡/收赠卡/同意/谢绝/标已读 */
+        getTravelCardInbox: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getTravelCardInbox'),
+        giftTravelCard: (accountRef: string, uid: unknown, cardId: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'giftTravelCard', uid, cardId)
+        ),
+        requestTravelCard: (accountRef: string, uid: unknown, cardId: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'requestTravelCard', uid, cardId)
+        ),
+        claimTravelCardGift: (accountRef: string, message: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'claimTravelCardGift', message)
+        ),
+        agreeTravelCardRequest: (accountRef: string, message: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'agreeTravelCardRequest', message)
+        ),
+        declineTravelCardRequest: (accountRef: string, message: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'declineTravelCardRequest', message)
+        ),
+        markTravelCardsRead: (accountRef: string, ids: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'markTravelCardsRead', ids)
         ),
         redeemGiftCode: (accountRef: string, code: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCode', code)

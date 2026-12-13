@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import type { SettingsState } from '@/stores/setting'
 import { NCheckbox, NCheckboxGroup } from 'naive-ui/es/checkbox'
-import { computed } from 'vue'
+import { storeToRefs } from 'pinia'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useAccountStore } from '@/stores/account'
+import { useFriendStore } from '@/stores/friend'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -24,7 +27,7 @@ export type AutomationSettingsFormModel = Pick<
   | 'autoAcceptHarvestStealSteal'
 > & { emailClaimHour: number | string }
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   inRanch?: boolean
   panel?: 'automation' | 'strategy'
   /** 页面级统一保存时隐藏表单自带的底部按钮。 */
@@ -45,6 +48,83 @@ const emit = defineEmits<{
 }>()
 
 const settings = defineModel<AutomationSettingsFormModel>({ required: true })
+
+// 同游白名单：好友列来自好友 store；空列表 = 谁都不邀请/接受。
+const friendStore = useFriendStore()
+const accountStore = useAccountStore()
+const { currentAccountId } = storeToRefs(accountStore)
+const effectiveAccountId = computed(() => String(currentAccountId.value || props.accountId || ''))
+const friendsLoading = ref(false)
+const friendsError = ref('')
+const friendFilter = ref('')
+const friendChoices = computed(() => (friendStore.friends || []).map((friend: any) => {
+  const gid = String(friend.gid)
+  const name = String(friend.name || '').trim() || `GID:${gid}`
+  return { label: `${name}（${gid}）`, value: gid, name, avatarUrl: String(friend.avatarUrl || '') }
+}))
+const filteredFriendChoices = computed(() => {
+  const keyword = friendFilter.value.trim().toLowerCase()
+  if (!keyword)
+    return friendChoices.value
+  return friendChoices.value.filter(option => option.label.toLowerCase().includes(keyword))
+})
+const avatarErrors = ref<Set<string>>(new Set())
+function markAvatarError(uid: string): void {
+  avatarErrors.value = new Set([...avatarErrors.value, uid])
+}
+const selectedInviteUids = computed<string[]>({
+  get: () => Array.isArray(settings.value.automation.travel_auto_invite_uids)
+    ? settings.value.automation.travel_auto_invite_uids
+    : [],
+  set: (value) => { settings.value.automation.travel_auto_invite_uids = [...value] },
+})
+const selectedAcceptUids = computed<string[]>({
+  get: () => Array.isArray(settings.value.automation.travel_auto_accept_uids)
+    ? settings.value.automation.travel_auto_accept_uids
+    : [],
+  set: (value) => { settings.value.automation.travel_auto_accept_uids = [...value] },
+})
+function whitelistRef(kind: 'invite' | 'accept') {
+  return kind === 'invite' ? selectedInviteUids : selectedAcceptUids
+}
+function toggleWhitelistUid(kind: 'invite' | 'accept', uid: string, checked: boolean): void {
+  const target = whitelistRef(kind)
+  const next = target.value.filter(item => item !== uid)
+  if (checked)
+    next.push(uid)
+  target.value = next
+}
+/** 批量只作用于当前筛选结果，不会把筛掉的人也顺手勾上。 */
+function selectWhitelist(kind: 'invite' | 'accept', checked: boolean): void {
+  const visible = filteredFriendChoices.value.map(option => option.value)
+  const target = whitelistRef(kind)
+  if (!checked) {
+    target.value = target.value.filter(uid => !visible.includes(uid))
+    return
+  }
+  target.value = [...new Set([...target.value, ...visible])]
+}
+async function reloadFriends(forceSync = false): Promise<void> {
+  const accountId = effectiveAccountId.value
+  if (!accountId) {
+    friendsError.value = '请先选择账号'
+    return
+  }
+  friendsLoading.value = true
+  friendsError.value = ''
+  try {
+    await friendStore.fetchFriends(accountId, forceSync)
+  }
+  catch (e: any) {
+    friendsError.value = e?.message || '读取好友列表失败'
+  }
+  finally {
+    friendsLoading.value = false
+  }
+}
+onMounted(() => { void reloadFriends() })
+watch(effectiveAccountId, () => { void reloadFriends() })
+
 const ripeningOnly = computed(() => ['normal_ripen', 'organic_ripen'].includes(settings.value.automation.fertilizer ?? 'none'))
 const ripeningEnabled = computed(() => ripeningOnly.value || settings.value.automation.fertilizer === 'smart')
 const ripeningFertilizerLabel = computed(() => settings.value.automation.fertilizer === 'normal_ripen' ? '普通化肥' : '有机化肥')
@@ -279,9 +359,6 @@ const ranchFeedStages = [
               <BaseSwitch v-model="settings.automation.travel_auto_enabled" class="automation-setting-item" label="开启宠物旅行自动化" />
             </div>
             <div class="automation-setting-item">
-              <BaseSwitch v-model="settings.automation.travel_auto_start_trip" class="automation-setting-item" label="自动出游（已有旅行中的会跳过）" />
-            </div>
-            <div class="automation-setting-item">
               <BaseSwitch v-model="settings.automation.travel_auto_claim_letter" class="automation-setting-item" label="自动领取信件奖励" />
             </div>
             <div class="automation-setting-item">
@@ -290,9 +367,15 @@ const ranchFeedStages = [
             <div class="automation-setting-item">
               <BaseSwitch v-model="settings.automation.travel_auto_claim_pass" class="automation-setting-item" label="自动领取川蜀纪行战令" />
             </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.travel_auto_claim_initial" class="automation-setting-item" label="自动领取初始道具（见面礼）" />
+            </div>
+            <div class="automation-setting-item">
+              <BaseSwitch v-model="settings.automation.travel_auto_claim_card" class="automation-setting-item" label="自动收取好友赠送的明信片" />
+            </div>
           </div>
 
-          <div v-if="settings.automation.travel_auto_enabled && settings.automation.travel_auto_start_trip" class="mt-3 border-t pt-3 dark:border-gray-700">
+          <div v-if="settings.automation.travel_auto_enabled" class="mt-3 border-t pt-3 dark:border-gray-700">
             <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <div class="automation-setting-item">
                 <BaseSwitch v-model="settings.automation.travel_auto_guard_swap" class="automation-setting-item" label="高加点狗在看护时自动收回并换岗" />
@@ -315,6 +398,85 @@ const ranchFeedStages = [
                 <div class="automation-setting-item">
                   <BaseSwitch v-model="settings.automation.travel_auto_buy_allow_diamond" class="automation-setting-item" label="钻石" />
                 </div>
+              </div>
+            </div>
+            <div class="mt-4 border-t pt-3 dark:border-gray-700">
+              <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div class="automation-setting-item">
+                  <BaseSwitch v-model="settings.automation.travel_auto_invite" class="automation-setting-item" label="自动邀请指定好友同游" />
+                </div>
+                <div class="automation-setting-item">
+                  <BaseSwitch v-model="settings.automation.travel_auto_accept_invite" class="automation-setting-item" label="自动接受指定好友的同游邀请" />
+                </div>
+              </div>
+              <div class="mt-3 flex flex-wrap items-center gap-2">
+                <div class="mr-auto">
+                  <div class="text-sm text-gray-800 font-medium dark:text-gray-200">
+                    同游白名单
+                  </div>
+                  <p class="text-xs text-gray-500 dark:text-gray-400">
+                    不勾 = 谁都不邀请 / 不接受；邀请只在出发后 60 分钟内发出。
+                  </p>
+                </div>
+                <BaseInput v-model="friendFilter" placeholder="搜昵称或 ID" clearable class="w-44" />
+                <span class="text-xs text-gray-500 dark:text-gray-400">邀请 {{ selectedInviteUids.length }} · 接受 {{ selectedAcceptUids.length }}</span>
+                <BaseButton size="sm" variant="ghost" :loading="friendsLoading" @click="reloadFriends(true)">刷新好友</BaseButton>
+              </div>
+              <p v-if="friendsError" class="mt-2 text-xs text-red-500">{{ friendsError }}</p>
+              <p v-else-if="friendChoices.length === 0" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                没有读到好友列表。确认该账号已连接后点「刷新好友」。
+              </p>
+              <div v-else class="mt-2 max-h-64 overflow-y-auto border border-gray-200 rounded-lg dark:border-gray-700">
+                <div class="sticky top-0 z-1 grid grid-cols-[minmax(0,1fr)_56px_56px] gap-2 border-b border-gray-200 bg-gray-50 px-3 py-1.5 text-xs text-gray-500 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">
+                  <span>好友</span>
+                  <span class="text-center">邀请</span>
+                  <span class="text-center">接受</span>
+                </div>
+                <div
+                  v-for="option in filteredFriendChoices"
+                  :key="option.value"
+                  class="grid grid-cols-[minmax(0,1fr)_56px_56px] items-center gap-2 border-b border-gray-100 px-3 py-1.5 last:border-b-0 dark:border-gray-800"
+                >
+                  <div class="min-w-0 flex items-center gap-2">
+                    <img
+                      v-if="option.avatarUrl && !avatarErrors.has(option.value)"
+                      :src="option.avatarUrl"
+                      alt=""
+                      class="h-6 w-6 shrink-0 rounded-full object-cover"
+                      loading="lazy"
+                      @error="markAvatarError(option.value)"
+                    >
+                    <span v-else class="h-6 w-6 shrink-0 flex items-center justify-center rounded-full bg-gray-200 text-[10px] text-gray-600 dark:bg-gray-700 dark:text-gray-300">
+                      {{ option.name.slice(0, 1) }}
+                    </span>
+                    <span class="truncate text-sm text-gray-800 dark:text-gray-200">{{ option.name }}</span>
+                    <span class="shrink-0 text-xs text-gray-400">{{ option.value }}</span>
+                  </div>
+                  <span class="text-center">
+                    <NCheckbox
+                      :checked="selectedInviteUids.includes(option.value)"
+                      @update:checked="(checked: boolean) => toggleWhitelistUid('invite', option.value, checked)"
+                    />
+                  </span>
+                  <span class="text-center">
+                    <NCheckbox
+                      :checked="selectedAcceptUids.includes(option.value)"
+                      @update:checked="(checked: boolean) => toggleWhitelistUid('accept', option.value, checked)"
+                    />
+                  </span>
+                </div>
+                <p v-if="!filteredFriendChoices.length" class="px-3 py-3 text-center text-xs text-gray-500 dark:text-gray-400">
+                  没有匹配的好友
+                </p>
+              </div>
+              <div v-if="friendChoices.length" class="mt-2 flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+                <span>邀请</span>
+                <button type="button" class="text-sky-600 hover:underline dark:text-sky-400" @click="selectWhitelist('invite', true)">全选</button>
+                <button type="button" class="text-sky-600 hover:underline dark:text-sky-400" @click="selectWhitelist('invite', false)">清空</button>
+                <span>接受</span>
+                <button type="button" class="text-sky-600 hover:underline dark:text-sky-400" @click="selectWhitelist('accept', true)">全选</button>
+                <button type="button" class="text-sky-600 hover:underline dark:text-sky-400" @click="selectWhitelist('accept', false)">清空</button>
+                <span>批量只作用于当前筛选结果</span>
               </div>
             </div>
             <details class="mt-3 text-xs text-gray-500 dark:text-gray-400">

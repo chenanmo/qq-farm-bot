@@ -78,12 +78,22 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         travel_auto_claim_letter: true,
         travel_auto_claim_settle: true,
         travel_auto_claim_pass: true,
+        // 出行初始道具（见面礼）：幂等领取，默认开
+        travel_auto_claim_initial: true,
+        // 旧字段保留给已有配置；自动出游现在只由 travel_auto_enabled 控制
         travel_auto_start_trip: true,
         travel_auto_buy_food: true,
         travel_auto_buy_allow_gold: true,
         travel_auto_buy_allow_coupon: false,
         travel_auto_buy_allow_diamond: false,
         travel_auto_guard_swap: true,
+        /** 收件箱里的好友赠卡（含重复卡折成的碎片）默认自动收下 */
+        travel_auto_claim_card: true,
+        /** 同游邀请 / 接受默认关：必须先勾白名单，否则等于给全部好友发邀请 */
+        travel_auto_invite: false,
+        travel_auto_accept_invite: false,
+        travel_auto_invite_uids: [],
+        travel_auto_accept_uids: [],
         task: true,
         fertilizer_gift: false,
         fertilizer_buy_organic: false,
@@ -419,6 +429,11 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
                 (cfg.automation as any)[k] = /^([01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : '';
             } else if (k === 'rare_shop_stagger_minutes') {
                 (cfg.automation as any)[k] = Math.max(0, Math.min(59, Number.parseInt(String(v), 10) || 0));
+            } else if (k === 'travel_auto_invite_uids' || k === 'travel_auto_accept_uids') {
+                // 白名单是数组项，不单独处理会被折成 true。
+                (cfg.automation as any)[k] = Array.isArray(v)
+                    ? [...new Set(v.map((uid: any) => String(uid).trim()).filter((uid: string) => /^[1-9]\d{4,19}$/.test(uid)))]
+                    : [];
             } else {
                 (cfg.automation as any)[k] = !!v;
             }

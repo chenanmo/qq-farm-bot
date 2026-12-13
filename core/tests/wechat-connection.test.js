@@ -14,7 +14,7 @@ test('QQ and WeChat versions can be configured independently', () => {
     try {
         CONFIG.clientVersion = '';
         CONFIG.wxClientVersion = '';
-        assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.18.1.19_20261210');
+        assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.18.1.20_20261210');
         CONFIG.platform = 'qq';
         assert.equal(getClientVersion(), DEFAULT_CLIENT_VERSION);
         for (const platform of ['wx', 'wechat']) {
