@@ -16,6 +16,7 @@ module.exports = {
     getBagSeedPriority: accountConfig.getBagSeedPriority,
     getBagSeedMultiLandReservationEnabled: accountConfig.getBagSeedMultiLandReservationEnabled,
     getBagSeedLandTypes: accountConfig.getBagSeedLandTypes,
+    getBagSeedDefaultLandTypes: accountConfig.getBagSeedDefaultLandTypes,
     getBagSeedFallbackStrategy: accountConfig.getBagSeedFallbackStrategy,
     getIntervals: accountConfig.getIntervals,
     getFriendQuietHours: accountConfig.getFriendQuietHours,

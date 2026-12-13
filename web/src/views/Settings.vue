@@ -2,6 +2,7 @@
 import type { ReleasesSummary, RollbackReleaseItem } from '@/components/settings/ReleaseRollbackPanel.vue'
 import type { PushChannelChange } from '@/stores/setting'
 import { NButton } from 'naive-ui/es/button'
+import { NCheckbox, NCheckboxGroup } from 'naive-ui/es/checkbox'
 import { NTab } from 'naive-ui/es/tabs'
 import { NTimePicker } from 'naive-ui/es/time-picker'
 import { storeToRefs } from 'pinia'
@@ -307,6 +308,7 @@ const localStrategySettings = ref({
   bagSeedPriority: [] as number[],
   bagSeedMultiLandReservationEnabled: false,
   bagSeedLandTypes: {} as Record<string, string[]>,
+  bagSeedDefaultLandTypes: [] as string[],
   bagSeedFallbackStrategy: 'level',
   stealDelaySeconds: 0,
   plantOrderRandom: false,
@@ -415,6 +417,14 @@ function setBagSeedLandTypes(seedId: number, types: string[]) {
   else
     next[String(seedId)] = normalized
   localStrategySettings.value.bagSeedLandTypes = next
+}
+
+function setBagSeedDefaultLandTypes(types: string[]) {
+  // 不勾或勾满全部类型都等价于不限制，统一存空数组。
+  const normalized = fertilizerLandTypeOptions
+    .map(option => option.value)
+    .filter(value => types.includes(value))
+  localStrategySettings.value.bagSeedDefaultLandTypes = normalized.length === fertilizerLandTypeOptions.length ? [] : normalized
 }
 
 // 设置页只列背包里现有的种子，缺货种子的限制仍保留，这里显式列出以免出现看不见的规则。
@@ -793,6 +803,7 @@ function syncLocalStrategySettings() {
       bagSeedPriority: settings.value.bagSeedPriority ?? [],
       bagSeedMultiLandReservationEnabled: !!settings.value.bagSeedMultiLandReservationEnabled,
       bagSeedLandTypes: settings.value.bagSeedLandTypes ?? {},
+      bagSeedDefaultLandTypes: settings.value.bagSeedDefaultLandTypes ?? [],
       bagSeedFallbackStrategy: settings.value.bagSeedFallbackStrategy ?? 'level',
       stealDelaySeconds: settings.value.stealDelaySeconds ?? 0,
       plantOrderRandom: !!settings.value.plantOrderRandom,
@@ -2216,6 +2227,36 @@ onBeforeUnmount(() => {
                 />
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                   开启后可能暂时留空部分土地，直到明确排在前面的多格种子凑齐连续布局。默认关闭。
+                </p>
+              </div>
+              <div class="border border-gray-200 rounded-lg bg-gray-50/70 p-3 space-y-2 dark:border-gray-700 dark:bg-gray-800/40">
+                <div>
+                  <div class="text-sm text-gray-800 font-semibold dark:text-gray-200">
+                    默认种植土地
+                  </div>
+                  <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                    没有单独设置土地的背包种子，按这里勾选的类型种植；种子卡片上的单独设置优先级更高。不勾或勾满即为不限制。
+                  </p>
+                </div>
+                <NCheckboxGroup
+                  :value="localStrategySettings.bagSeedDefaultLandTypes"
+                  @update:value="setBagSeedDefaultLandTypes"
+                >
+                  <div class="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    <NCheckbox
+                      v-for="option in fertilizerLandTypeOptions"
+                      :key="option.value"
+                      :value="option.value"
+                      size="small"
+                    >
+                      <span class="text-xs">{{ option.label }}</span>
+                    </NCheckbox>
+                  </div>
+                </NCheckboxGroup>
+                <p class="text-[11px] text-gray-400 dark:text-gray-500">
+                  当前：{{ localStrategySettings.bagSeedDefaultLandTypes.length === 0
+                    ? '不限制'
+                    : `仅种 ${fertilizerLandTypeOptions.filter(option => localStrategySettings.bagSeedDefaultLandTypes.includes(option.value)).map(option => option.label).join('、')}` }}
                 </p>
               </div>
               <div class="border border-amber-200 rounded-lg bg-amber-50/70 p-3 space-y-3 dark:border-amber-800/50 dark:bg-amber-900/20">

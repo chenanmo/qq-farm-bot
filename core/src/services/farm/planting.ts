@@ -6,7 +6,7 @@ export {};
 const protobuf = require('protobufjs');
 const { performance } = require('node:perf_hooks');
 const { getPlantNameBySeedId, formatGrowTime, getPlantGrowTime, getAllSeeds, getPlantBySeedId } = require('../../config/gameConfig');
-const { getPreferredSeed, getAutomation, getPlantingStrategy, getBagSeedPriority, getBagSeedMultiLandReservationEnabled, getBagSeedLandTypes, getBagSeedFallbackStrategy, getPlantDelaySeconds, getPlantIntervalSeconds } = require('../../models/store');
+const { getPreferredSeed, getAutomation, getPlantingStrategy, getBagSeedPriority, getBagSeedMultiLandReservationEnabled, getBagSeedLandTypes, getBagSeedDefaultLandTypes, getBagSeedFallbackStrategy, getPlantDelaySeconds, getPlantIntervalSeconds } = require('../../models/store');
 const { getUserState, getWsErrorState, sendMsgAsync } = require('../../utils/network');
 const { toNum, getServerTimeSec, log, logWarn, sleep } = require('../../utils/utils');
 const { types } = require('../../utils/proto');
@@ -296,12 +296,14 @@ function sortBagSeedsForPlanting(bagSeeds: any[], priorityList: any[] | undefine
 
 /**
  * 该种子允许种植的土地类型；null 表示不限制。
+ * 种子单独配置优先；没有单独配置时使用「默认种植土地」；都为空视为不限制。
  * 缺配置、空数组、勾满全部类型三者等价于不限制。
  */
-function resolveSeedLandTypes(bagSeedLandTypes: any, seedId: any): string[] | null {
+function resolveSeedLandTypes(bagSeedLandTypes: any, seedId: any, defaultLandTypes?: any): string[] | null {
     const raw = bagSeedLandTypes && bagSeedLandTypes[String(toNum(seedId))];
-    if (!Array.isArray(raw)) return null;
-    const types: string[] = normalizeFertilizerLandTypes(raw);
+    const source = Array.isArray(raw) ? raw : (Array.isArray(defaultLandTypes) ? defaultLandTypes : []);
+    if (source.length === 0) return null;
+    const types: string[] = normalizeFertilizerLandTypes(source);
     if (types.length === 0 || types.length === ALL_FERTILIZER_LAND_TYPES.length) return null;
     return types;
 }
@@ -336,6 +338,7 @@ async function plantFromBagSeeds(landsToPlant: any[], landTypeById?: Map<number,
         .map((id: any) => toNum(id))
         .filter((id: number) => id > 0))];
     const bagSeedLandTypes = getBagSeedLandTypes() || {};
+    const defaultBagSeedLandTypes = getBagSeedDefaultLandTypes() || [];
     const landTypeAvailable = !!(landTypeById && landTypeById.size > 0);
     const allBagSeeds = (Array.isArray(bagSeeds) ? bagSeeds : []);
     
@@ -347,7 +350,7 @@ async function plantFromBagSeeds(landsToPlant: any[], landTypeById?: Map<number,
         requiredLevel: toNum(seed && seed.requiredLevel),
         plantSize: Math.max(1, toNum(seed && seed.plantSize) || getPlantSizeBySeedId(seed && seed.seedId)),
         // 拿不到土地类型时按不限制处理，避免整轮种不下去。
-        landTypes: landTypeAvailable ? resolveSeedLandTypes(bagSeedLandTypes, seed && seed.seedId) : null,
+        landTypes: landTypeAvailable ? resolveSeedLandTypes(bagSeedLandTypes, seed && seed.seedId, defaultBagSeedLandTypes) : null,
     }));
     // log('种植', `背包种子原始: ${normalizedSeeds.map((s: any) => `${s.name}(${s.seedId})x${s.count},lv${s.requiredLevel},size${s.plantSize}`).join('; ')}`, {
     //     module: 'farm', event: '种植种子', result: 'bag_raw', priority: priorityList, stateLevel,
@@ -738,7 +741,9 @@ async function getLandsDetail(propagateErrors: boolean = false): Promise<{ lands
  * 解析不出来时返回 undefined，调用方按不限制处理。
  */
 async function resolveLandTypeMapForBagSeeds(knownLands: any[]): Promise<Map<number, string> | undefined> {
-    if (Object.keys(getBagSeedLandTypes() || {}).length === 0) return undefined;
+    const hasSeedOverride = Object.keys(getBagSeedLandTypes() || {}).length > 0;
+    const hasDefault = (getBagSeedDefaultLandTypes() || []).length > 0;
+    if (!hasSeedOverride && !hasDefault) return undefined;
 
     let lands: any[] = Array.isArray(knownLands) ? knownLands : [];
     if (lands.length === 0) {

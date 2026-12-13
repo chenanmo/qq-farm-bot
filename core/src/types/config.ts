@@ -123,6 +123,8 @@ export interface AccountConfig {
   bagSeedMultiLandReservationEnabled: boolean;
   /** seedId -> 允许种植的土地类型。缺 key 视为不限制。 */
   bagSeedLandTypes: Record<string, FertilizerLandType[]>;
+  /** 未单独配置土地类型的背包种子使用的默认土地类型；空数组视为不限制。 */
+  bagSeedDefaultLandTypes: FertilizerLandType[];
   bagSeedFallbackStrategy: BagSeedFallbackStrategy;
   autoAcceptFriendMinLevel: number;
   autoAcceptRequireOwnLevel: boolean;

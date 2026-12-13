@@ -312,6 +312,7 @@ export interface SettingsState {
   bagSeedPriority: number[]
   bagSeedMultiLandReservationEnabled: boolean
   bagSeedLandTypes: Record<string, string[]>
+  bagSeedDefaultLandTypes: string[]
   bagSeedFallbackStrategy: string
   friendBadTargets: number[]
   intervals: IntervalsConfig
@@ -342,6 +343,7 @@ type SaveableSettingsKey
     | 'bagSeedPriority'
     | 'bagSeedMultiLandReservationEnabled'
     | 'bagSeedLandTypes'
+    | 'bagSeedDefaultLandTypes'
     | 'bagSeedFallbackStrategy'
     | 'friendBadTargets'
     | 'intervals'
@@ -371,6 +373,7 @@ const SAVEABLE_SETTINGS_KEYS: SaveableSettingsKey[] = [
   'bagSeedPriority',
   'bagSeedMultiLandReservationEnabled',
   'bagSeedLandTypes',
+  'bagSeedDefaultLandTypes',
   'bagSeedFallbackStrategy',
   'friendBadTargets',
   'intervals',
@@ -400,6 +403,7 @@ function createDefaultSettings(): SettingsState {
     bagSeedPriority: [],
     bagSeedMultiLandReservationEnabled: false,
     bagSeedLandTypes: {},
+    bagSeedDefaultLandTypes: [],
     bagSeedFallbackStrategy: 'level',
     friendBadTargets: [],
     intervals: {},
@@ -459,6 +463,7 @@ export const useSettingStore = defineStore('setting', () => {
       bagSeedPriority: cloneValue(data.bagSeedPriority ?? defaults.bagSeedPriority),
       bagSeedMultiLandReservationEnabled: data.bagSeedMultiLandReservationEnabled ?? defaults.bagSeedMultiLandReservationEnabled,
       bagSeedLandTypes: cloneValue(data.bagSeedLandTypes ?? defaults.bagSeedLandTypes),
+      bagSeedDefaultLandTypes: cloneValue(data.bagSeedDefaultLandTypes ?? defaults.bagSeedDefaultLandTypes),
       bagSeedFallbackStrategy: data.bagSeedFallbackStrategy ?? defaults.bagSeedFallbackStrategy,
       friendBadTargets: cloneValue(data.friendBadTargets ?? defaults.friendBadTargets),
       intervals: cloneValue(data.intervals || defaults.intervals),

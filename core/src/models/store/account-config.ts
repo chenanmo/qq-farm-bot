@@ -18,6 +18,7 @@ const {
     normalizeEmailClaimHour,
     normalizeBagSeedPriority,
     normalizeBagSeedLandTypes,
+    normalizeBagSeedDefaultLandTypes,
     normalizeBagSeedFallbackStrategy,
     normalizeIntervals,
     normalizeTimeString,
@@ -118,6 +119,7 @@ function getConfigSnapshot(accountId?: unknown): AccountConfig & { ui: typeof gl
         bagSeedPriority: [...(cfg.bagSeedPriority || [])],
         bagSeedMultiLandReservationEnabled: !!cfg.bagSeedMultiLandReservationEnabled,
         bagSeedLandTypes: cloneBagSeedLandTypes(cfg.bagSeedLandTypes),
+        bagSeedDefaultLandTypes: [...(cfg.bagSeedDefaultLandTypes || [])],
         bagSeedFallbackStrategy: cfg.bagSeedFallbackStrategy,
         autoAcceptFriendMinLevel: cfg.autoAcceptFriendMinLevel,
         autoAcceptRequireOwnLevel: !!cfg.autoAcceptRequireOwnLevel,
@@ -279,6 +281,10 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
         next.bagSeedLandTypes = normalizeBagSeedLandTypes(cfg.bagSeedLandTypes);
     }
 
+    if (cfg.bagSeedDefaultLandTypes !== undefined && cfg.bagSeedDefaultLandTypes !== null) {
+        next.bagSeedDefaultLandTypes = normalizeBagSeedDefaultLandTypes(cfg.bagSeedDefaultLandTypes);
+    }
+
     if (cfg.bagSeedFallbackStrategy !== undefined && cfg.bagSeedFallbackStrategy !== null) {
         next.bagSeedFallbackStrategy = normalizeBagSeedFallbackStrategy(cfg.bagSeedFallbackStrategy, next.bagSeedFallbackStrategy);
     }
@@ -345,6 +351,10 @@ function getBagSeedMultiLandReservationEnabled(accountId?: unknown): boolean {
 
 function getBagSeedLandTypes(accountId?: unknown): Record<string, FertilizerLandType[]> {
     return cloneBagSeedLandTypes(getAccountConfigSnapshot(accountId).bagSeedLandTypes);
+}
+
+function getBagSeedDefaultLandTypes(accountId?: unknown): FertilizerLandType[] {
+    return [...(getAccountConfigSnapshot(accountId).bagSeedDefaultLandTypes || [])];
 }
 
 function getBagSeedFallbackStrategy(accountId?: unknown): BagSeedFallbackStrategy {
@@ -551,6 +561,7 @@ module.exports = {
     getBagSeedPriority,
     getBagSeedMultiLandReservationEnabled,
     getBagSeedLandTypes,
+    getBagSeedDefaultLandTypes,
     getBagSeedFallbackStrategy,
     getIntervals,
     getFriendQuietHours,
