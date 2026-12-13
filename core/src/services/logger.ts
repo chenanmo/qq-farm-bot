@@ -40,34 +40,75 @@ function sanitizeMeta(value: any, depth = 0): any {
     return out;
 }
 
-let fallbackLogDir: string | null = null;
+let logDirCache: string | null = null;
+/** 当天日志写入流；日期变化时换到新文件，实现零点拆分。 */
+const logStreams: { dateKey: string; combined: any; error: any } = { dateKey: '', combined: null, error: null };
 
-function ensureFallbackLogDir(): string {
-    if (fallbackLogDir) return fallbackLogDir;
-    const dataDir = ensureDataDir();
-    const dir = path.join(dataDir, 'logs');
+const LOG_LEVEL_RANK: Record<string, number> = { error: 0, warn: 1, info: 2, http: 3, verbose: 4, debug: 5, silly: 6 };
+
+function ensureLogDir(): string {
+    if (logDirCache) return logDirCache;
+    const dir = path.join(ensureDataDir(), 'logs');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    fallbackLogDir = dir;
-    return fallbackLogDir;
+    logDirCache = dir;
+    return logDirCache;
 }
 
-function appendFallbackLog(level: string, moduleName: string, message: string, meta: any): void {
+/** 本地时区的 YYYY-MM-DD；日志按这个日期拆分。 */
+function localDateKey(date = new Date()): string {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function currentLogLevel(): string {
+    return String(process.env.LOG_LEVEL || 'info').toLowerCase();
+}
+
+function shouldWriteLevel(level: string): boolean {
+    const threshold = LOG_LEVEL_RANK[currentLogLevel()] ?? LOG_LEVEL_RANK.info;
+    const rank = LOG_LEVEL_RANK[String(level || '').toLowerCase()];
+    return rank === undefined ? true : rank <= threshold;
+}
+
+function createLogStream(file: string): any {
+    const stream = fs.createWriteStream(file, { flags: 'a' });
+    stream.on('error', () => { /* 日志写盘失败不影响业务 */ });
+    return stream;
+}
+
+/** 跨天后关闭旧流、打开当天的新文件；文件名 combined-YYYY-MM-DD.log。 */
+function ensureLogStreams(now = new Date()): typeof logStreams {
+    const key = localDateKey(now);
+    if (key === logStreams.dateKey && logStreams.combined && logStreams.error) return logStreams;
+    try { logStreams.combined?.end(); } catch {}
+    try { logStreams.error?.end(); } catch {}
+    const dir = ensureLogDir();
+    logStreams.dateKey = key;
+    logStreams.combined = createLogStream(path.join(dir, `combined-${key}.log`));
+    logStreams.error = createLogStream(path.join(dir, `error-${key}.log`));
+    return logStreams;
+}
+
+/** 写一条 JSON 日志到当天文件；error 级同时写 error-YYYY-MM-DD.log。 */
+function appendDailyLog(level: string, moduleName: string, message: string, meta: any): void {
+    if (!shouldWriteLevel(level)) return;
     try {
-        const dir = ensureFallbackLogDir();
-        const payload = {
-            ts: new Date().toISOString(),
+        const now = new Date();
+        const streams = ensureLogStreams(now);
+        const payload: Record<string, any> = {
+            ...sanitizeMeta(meta || {}),
             level,
-            module: moduleName,
             message: redactString(message),
-            meta: sanitizeMeta(meta || {}),
+            timestamp: now.toISOString(),
+            module: moduleName,
         };
         const line = `${JSON.stringify(payload)}\n`;
-        fs.appendFileSync(path.join(dir, 'combined.log'), line, 'utf8');
-        if (level === 'error') {
-            fs.appendFileSync(path.join(dir, 'error.log'), line, 'utf8');
-        }
+        streams.combined.write(line);
+        if (level === 'error') streams.error.write(line);
     } catch {
-        // ignore file write errors in fallback mode
+        // ignore file write errors
     }
 }
 
@@ -83,7 +124,7 @@ function createConsoleFallback(moduleName: string): ModuleLogger {
         const ts = new Date().toISOString();
         const safeMsg = redactString(message);
         const safeMeta = sanitizeMeta(meta);
-        appendFallbackLog(level, moduleName, safeMsg, safeMeta);
+        appendDailyLog(level, moduleName, safeMsg, safeMeta);
         if (safeMeta && Object.keys(safeMeta).length > 0) {
             console.warn(`[${ts}] [${level}] [${moduleName}] ${safeMsg} ${JSON.stringify(safeMeta)}`);
         } else {
@@ -139,15 +180,6 @@ function getRootLogger(): any {
                     }),
                 ),
             }),
-            new winston.transports.File({
-                filename: path.join(logDir, 'combined.log'),
-                format: combine(timestamp(), errors({ stack: true }), json()),
-            }),
-            new winston.transports.File({
-                filename: path.join(logDir, 'error.log'),
-                level: 'error',
-                format: combine(timestamp(), errors({ stack: true }), json()),
-            }),
         ],
     });
 
@@ -163,15 +195,19 @@ function createModuleLogger(moduleName = 'app'): ModuleLogger {
     return {
         info(message: string, meta = {}) {
             child.info(redactString(message), sanitizeMeta(meta));
+            appendDailyLog('info', moduleTag, message, meta);
         },
         warn(message: string, meta = {}) {
             child.warn(redactString(message), sanitizeMeta(meta));
+            appendDailyLog('warn', moduleTag, message, meta);
         },
         error(message: string, meta = {}) {
             child.error(redactString(message), sanitizeMeta(meta));
+            appendDailyLog('error', moduleTag, message, meta);
         },
         debug(message: string, meta = {}) {
             child.debug(redactString(message), sanitizeMeta(meta));
+            appendDailyLog('debug', moduleTag, message, meta);
         },
     };
 }
