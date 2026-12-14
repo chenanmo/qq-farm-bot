@@ -29,6 +29,12 @@ const MAX_LETTER_CLAIMS_PER_TICK = 5;
 const MAX_CARD_CLAIMS_PER_TICK = 5;
 /** 一轮最多主动邀请几个好友同游：避免一次把整个白名单打一遍撞网关限流。 */
 const MAX_INVITES_PER_TICK = 3;
+/**
+ * 本地补丁：读同游名单前先静默 1.5s。
+ * 自动化一轮里 GetTravelInfo / 领奖 / refresh 连发，名单紧跟其后必撞 1000032；
+ * 让网关窗口先过去再串行读两个列表。
+ */
+const INVITE_READ_QUIET_MS = 1500;
 
 /** 食物商店货币 → 允许自动购买的开关。1001 金币 / 1002 点券 / 1004 钻石（ItemInfo 实测）。 */
 const CURRENCY_SWITCH: Record<string, string> = {
@@ -239,6 +245,29 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         return state;
     };
 
+    /**
+     * 本地补丁：邀请窗口期内，把「读同游名单」提到本轮最前面。
+     *
+     * 原来的第 7 步排在领信 / 结算 / 战令 / 赠卡 / 多次 refresh 之后，
+     * 网关对同一账号的紧邻请求限流（1000032），名单几乎必读降级，
+     * 于是 degraded=true → 本轮不邀请。现在只要在窗口内，刚读到状态就先静默
+     * 1.5s 再串行读两个列表，后面步骤复用这份快照，不再重复打名单接口。
+     * 还没出发（没有窗口）的号不预读，避免每轮白 send 两个 RPC。
+     */
+    const inviteAllowedUids = automation.travel_auto_invite === true && getTravelInvites && sendTravelInvite
+        ? travelWhiteList(automation.travel_auto_invite_uids)
+        : [];
+    const readInvitesWithQuiet = async (label: string) => {
+        await pause(INVITE_READ_QUIET_MS);
+        return await run(label, 'read-invites', () => getTravelInvites());
+    };
+    let earlyInvites: any = null;
+    let earlyInvitesRead = false;
+    if (inviteAllowedUids.length && isTraveling(state) && state?.invites?.inviteOpen === true) {
+        earlyInvitesRead = true;
+        earlyInvites = await readInvitesWithQuiet('读取同游名单（窗口期内提前）');
+    }
+
     // 0) 领出行初始道具（见面礼）：ClaimInitialItem 空请求、服务端幂等。
     //    服务端若在 TravelData.field 10 下发了 pending 标记就以它为准（true=待领）；
     //    没有这一层（老回包 / 已领过整段不下发）时回退到「本进程成功领一次」的标记。
@@ -252,14 +281,20 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         } else {
             const result = await run('领取初始道具', 'claim-initial', () => claimTravelInitialItem());
             if (result) {
-                summary.initial++;
+                // 1049017「已领取」也是终态：服务层转成 alreadyClaimed 返回，
+                // 同样置位进程标记，下一轮不再发这个幂等空请求（日志里曾每轮重复 862 次）。
                 if (initialClaimState) initialClaimState.done = true;
-                tlog('已领取出行初始道具（见面礼）', 'success', { action: 'claim-initial' });
-                await pause(STEP_SPACER_MS);
-                try { await refresh(); }
-                catch (error: any) {
-                    summary.errors++;
-                    tlog(`领取初始道具后刷新状态失败: ${error?.message || error}`, 'error', { action: 'refresh' });
+                if (result.alreadyClaimed === true) {
+                    skip('initial-already-claimed', '出行初始道具服务端已领取，跳过');
+                } else {
+                    summary.initial++;
+                    tlog('已领取出行初始道具（见面礼）', 'success', { action: 'claim-initial' });
+                    await pause(STEP_SPACER_MS);
+                    try { await refresh(); }
+                    catch (error: any) {
+                        summary.errors++;
+                        tlog(`领取初始道具后刷新状态失败: ${error?.message || error}`, 'error', { action: 'refresh' });
+                    }
                 }
             }
         }
@@ -398,15 +433,13 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
     } else if (!settleClearedThisTick && (state?.settlePending === true || state?.trip?.settlePending === true)) {
         skip('settle-pending', '游历结算待领取，先结算再出发');
     } else {
-        try { await refresh(); }
-        catch (error: any) {
-            summary.errors++;
-            tlog(`出发前刷新状态失败: ${error?.message || error}`, 'error', { action: 'refresh' });
-        }
+        // 出发前不再单独 refresh：本轮开始已读过 state，中间的战令/赠卡/邀请检查都是只读，
+        // 不会改变旅行状态；真正会改状态的写操作（领信/结算/接受邀请）后面各自刷新过了。
+        // startTrip 里收回守护狗、买食物后仍会刷新确认，安全性不靠这次多余的全量读。
         if (isTraveling(state)) {
-            skip('traveling', '出发前复查发现已有宠物犬在旅行中，跳过本次出发');
+            skip('traveling', '已有宠物犬在旅行中，跳过本次出发');
         } else if (!settleClearedThisTick && (state?.settlePending === true || state?.trip?.settlePending === true)) {
-            skip('settle-pending', '出发前复查发现游历结算待领取，先结算再出发');
+            skip('settle-pending', '游历结算待领取，先结算再出发');
         } else if (state) {
             await startTrip(automation, deps, state, { summary, tlog, skip, run, pause, refresh: async () => {
                 state = await refresh();
@@ -418,7 +451,7 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
     // 7) 自动邀请同游：只邀请白名单里的好友，且只在出发后 60 分钟窗口内（TravelBase.invite_minutes）。
     //    以服务端邀请列表为准：state=1 才可邀请，pending=true 表示已发过、在等对方响应，不能重复发。
     if (automation.travel_auto_invite === true && sendTravelInvite) {
-        const allow = travelWhiteList(automation.travel_auto_invite_uids);
+        const allow = inviteAllowedUids;
         if (!allow.length) {
             skip('invite-no-list', '已开启自动邀请同游，但白名单为空（不会邀请任何人）');
         } else if (!isTraveling(state)) {
@@ -429,7 +462,9 @@ async function runTravelAutomation(automation: any, deps: any): Promise<any> {
         } else if (state?.invites?.inviteOpen !== true) {
             skip('invite-closed', '同游邀请窗口未开启（出发已超过 60 分钟或已归来）');
         } else {
-            const fresh = await run('读取同游名单', 'read-invites', () => getTravelInvites());
+            // 窗口期内已在开头读过就直接用那份快照；其余情况（本轮刚出发才开窗）
+            // 仍按老位置读，但同样先静默再用拉长后的退避。
+            const fresh = earlyInvitesRead ? earlyInvites : await readInvitesWithQuiet('读取同游名单');
             // 名单没读到 / 读取降级（网关 1000032）时一律不邀请：看不到 pending 就可能重复发。
             if (!fresh) {
                 skip('invite-read-failed', '同游名单读取失败，本轮不邀请');
@@ -658,7 +693,10 @@ async function runTravelTick(scheduler: any, isReady: () => boolean): Promise<vo
         const service = require('./activity-center');
         const { getServerTimeSec } = require('../utils/utils');
         travelAutomation = (config: any) => runTravelAutomation(config, {
-            getTravelActivity: () => service.getTravelActivity(),
+            // 自动化只读 trip 分区：全量 all 会并发发 7 个只读 RPC（含日记/地图/卡册），
+            // 自动化一轮要读 9 次，等于每 10 分钟多打几十个用不到的接口，是网关限流的主因。
+            // trip 分区已包含 trip/letters/settlePending/dogs/foods/toys/invites/guardDogId/starter 等全部自动化字段。
+            getTravelActivity: () => service.getTravelTrip(),
             getTravelPass: () => service.getTravelPass(),
             claimTravelInitialItem: () => service.claimTravelInitialItem(),
             initialClaimState,

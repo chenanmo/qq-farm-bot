@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TravelActivityDto, TravelCityDto } from '@/stores/travel'
+import type { TravelActivityDto, TravelCityDto, TravelCollectionDto } from '@/stores/travel'
 import { computed, ref, watch } from 'vue'
 import { travelAsset } from './assets'
 
@@ -75,6 +75,14 @@ const selected = computed<TravelCityDto | null>(() => (
   cities.value.find(city => city.id === selectedId.value) || null
 ))
 
+/** 该城关联的文创藏品（后端按 TravelCity.collect_list 归好 city 名）。官方在城详情底部摆的是这一类，明信片单独在纪念册。 */
+const selectedCollections = computed<TravelCollectionDto[]>(() => {
+  const name = selected.value?.name
+  if (!name)
+    return []
+  return (props.activity?.collections || []).filter(item => item.city === name)
+})
+
 function select(city: TravelCityDto) {
   selectedId.value = city.id
 }
@@ -144,7 +152,8 @@ function select(city: TravelCityDto) {
             <p class="detail__desc">
               {{ selected.hidden && !selected.discovered ? '隐藏地点，首次到访后揭晓。' : selected.desc }}
             </p>
-            <div class="detail__cards">
+            <!-- 明信片只在真的有时显示；像熊猫基地这类城只有文创藏品，不该摆个「明信片 0/0」 -->
+            <div v-if="selected.cards.length" class="detail__cards">
               <span class="detail__cards-title">明信片 {{ selected.cards.filter(card => card.owned).length }}/{{ selected.cards.length }}</span>
               <ul>
                 <li v-for="card in selected.cards" :key="card.id" :class="{ 'is-owned': card.owned }">
@@ -157,6 +166,23 @@ function select(city: TravelCityDto) {
                   >
                   <span v-else class="detail__card-fallback">{{ card.name.slice(0, 1) }}</span>
                   <small>{{ card.name }}</small>
+                </li>
+              </ul>
+            </div>
+            <!-- 文创藏品：与官方小程序城详情底部一致，未获得的按灰态显示 -->
+            <div v-if="selectedCollections.length" class="detail__cards">
+              <span class="detail__cards-title">文创藏品 {{ selectedCollections.filter(item => item.owned).length }}/{{ selectedCollections.length }}</span>
+              <ul>
+                <li v-for="item in selectedCollections" :key="item.id" :class="{ 'is-owned': item.owned }">
+                  <img
+                    v-if="item.image && !failedImages.has(`collect-${item.id}`)"
+                    :src="travelAsset(item.image)"
+                    alt=""
+                    loading="lazy"
+                    @error="markFailed(`collect-${item.id}`)"
+                  >
+                  <span v-else class="detail__card-fallback">{{ item.name.slice(0, 1) }}</span>
+                  <small>{{ item.name }}</small>
                 </li>
               </ul>
             </div>
@@ -260,9 +286,9 @@ function select(city: TravelCityDto) {
 }
 .board {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 268px;
-  gap: 12px;
-  padding: 12px;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
+  gap: 14px;
+  padding: 14px;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-card);
   background:
@@ -276,13 +302,15 @@ function select(city: TravelCityDto) {
   align-items: center;
   justify-content: center;
   min-width: 0;
-  border-radius: 12px;
-  background: #dfe6cf;
+  min-height: 460px;
+  border: 1px solid color-mix(in srgb, var(--ui-primary) 14%, var(--ui-border));
+  border-radius: 14px;
+  background: radial-gradient(ellipse at center, #edf2df 0%, #dfe6cf 72%);
   overflow: hidden;
 }
 .board__inner {
   position: relative;
-  height: 460px;
+  height: min(62vh, 560px);
   aspect-ratio: 1432 / 1612;
   max-width: 100%;
 }
@@ -344,7 +372,7 @@ function select(city: TravelCityDto) {
 .pin--on img,
 .pin--on .pin__fallback {
   box-shadow:
-    0 0 0 3px color-mix(in srgb, #d2691e 72%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--ui-primary) 72%, transparent),
     0 6px 16px rgb(60 42 18 / 28%);
 }
 .pin__label {
@@ -366,6 +394,11 @@ function select(city: TravelCityDto) {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  max-height: min(62vh, 560px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 2px;
 }
 .detail {
   display: flex;
@@ -377,20 +410,20 @@ function select(city: TravelCityDto) {
   background: var(--ui-surface-solid);
 }
 .detail__art {
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 104px;
   flex: none;
   border-radius: 10px;
   background: var(--ui-surface-soft);
   overflow: hidden;
 }
-/* 用 max 约束代替 100%×100%：图片完整居中显示，任何场景都不会溢出裁切 */
+/* 按容器等比完整显示：grid + max-height:100% 在 auto 行高下不生效，
+   256×256 的城市 logo 会按原尺寸溢出，被 overflow:hidden 切掉下半截。 */
 .detail__art img {
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
 }
 .detail--lock .detail__art img {
@@ -497,7 +530,8 @@ function select(city: TravelCityDto) {
   box-shadow: var(--ui-shadow-md);
 }
 .city--on {
-  border-color: color-mix(in srgb, #c96a35 52%, var(--ui-border));
+  border-color: color-mix(in srgb, var(--ui-primary) 54%, var(--ui-border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-primary) 10%, transparent), var(--ui-shadow-sm);
 }
 .city--hidden {
   background: color-mix(in srgb, var(--ui-surface-soft) 62%, var(--ui-surface-solid));
@@ -580,8 +614,43 @@ function select(city: TravelCityDto) {
   .board {
     grid-template-columns: minmax(0, 1fr);
   }
+  .board__stage {
+    min-height: 380px;
+  }
   .board__inner {
-    height: 380px;
+    height: min(62vh, 460px);
+  }
+  .board__side {
+    max-height: none;
+    overflow: visible;
+    padding-right: 0;
+  }
+}
+@media (max-width: 560px) {
+  .board {
+    padding: 8px;
+  }
+  .board__stage {
+    min-height: 320px;
+  }
+  .board__inner {
+    height: 360px;
+  }
+  .pin {
+    width: 64px;
+  }
+  .pin img,
+  .pin__fallback {
+    width: 50px;
+    height: 50px;
+  }
+  .pin--lock img,
+  .pin--lock .pin__fallback {
+    width: 38px;
+    height: 38px;
+  }
+  .cities {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

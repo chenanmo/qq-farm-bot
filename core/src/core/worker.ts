@@ -1791,6 +1791,29 @@ async function handleApiCall(msg: any): Promise<void> {
                 case 'getPropsShop':
                     result = await require('../services/commerce').getPropsShop();
                     break;
+                case 'getDecorState':
+                    result = await require('../services/skin-shop').getDecorState();
+                    break;
+                case 'getPetShop':
+                    result = await require('../services/skin-shop').getPetShop();
+                    break;
+                case 'getPetDecor':
+                    result = await require('../services/skin-shop').getPetDecor();
+                    break;
+                case 'equipSkin': {
+                    const skinId = Number(args && args[0]) || 0;
+                    const slotType = Number(args && args[1]) || 0;
+                    result = await require('../services/skin-shop').equipSkin(skinId, slotType);
+                    break;
+                }
+                case 'buyShopGoods': {
+                    const shopId = Number(args && args[0]) || 0;
+                    const goodsId = Number(args && args[1]) || 0;
+                    const price = Number(args && args[2]) || 0;
+                    const buyNum = Number(args && args[3]) || 0;
+                    result = await require('../services/skin-shop').buyShopGoods(shopId, goodsId, price, buyNum);
+                    break;
+                }
                 case 'purchaseProps':
                     result = await require('../services/commerce').purchaseProps(args[0], args[1], args[2]);
                     break;

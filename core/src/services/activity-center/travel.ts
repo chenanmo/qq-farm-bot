@@ -70,8 +70,16 @@ const FRIEND_STATE = {
 /** 出发后 60 分钟内可邀请同游：配置 TravelBase.invite_minutes=60，界面从 59:48 开始倒数。 */
 const INVITE_WINDOW_SEC = 3600;
 
-/** 邀请列表读失败后的重试节奏：网关繁忙窗口实测能持续 1 秒以上，按 400ms / 800ms 退避。 */
-const INVITES_RETRY_DELAYS = [0, 400, 800];
+/**
+ * 邀请列表读失败后的重试节奏。
+ * 本地补丁：网关 1000032 的繁忙窗口实测会持续数秒，原 400/800ms 两档不够，
+ * 拉长到 4 次尝试（含 3200ms 末档），避开自动化一轮里连续 RPC 后的限流峰值。
+ */
+const INVITES_RETRY_DELAYS = [0, 800, 1600, 3200];
+
+/** 邀请列表降级告警节流：网关限流会连续多轮触发，5 分钟内只记一条。 */
+const INVITES_DEGRADED_LOG_GAP_MS = 5 * 60 * 1000;
+let lastInvitesDegradedLogAt = 0;
 
 const cardById: Map<string, any> = new Map((catalog.cards || []).map((card: any) => [String(card.id), card]));
 const cityById: Map<string, any> = new Map((catalog.cities || []).map((city: any) => [String(city.city_id), city]));
@@ -809,17 +817,17 @@ function createTravelService(deps: any) {
     }
 
     async function readInvites() {
-        /**
-         * 读邀请列表要串行，失败后按 400ms / 800ms 退避重试。
-         *
-         * 实测（2026-12-12 本地日志）：刚发完邀请紧接着刷新面板，服务端整段回
-         * `code=1000032 网络繁忙，请稍候再试。`，面板就显示「好友 0」，
-         * 隔两秒手工刷新又全回来 —— 网关对同一账号紧邻请求限流。
-         * 更糟的是旧实现用 Promise.allSettled 把失败静默当成空数组，界面就成了「好友消失」。
-         */
+    /**
+     * 读邀请列表要串行，失败后按 800 / 1600 / 3200ms 退避重试（本地补丁）。
+     *
+     * 实测（2026-12-12 本地日志）：刚发完邀请紧接着刷新面板，服务端整段回
+     * `code=1000032 网络繁忙，请稍候再试。`，面板就显示「好友 0」，
+     * 隔两秒手工刷新又全回来 —— 网关对同一账号紧邻请求限流。
+     * 更糟的是旧实现用 Promise.allSettled 把失败静默当成空数组，界面就成了「好友消失」。
+     */
         const request = async (method: string, type: string) => {
             let lastError: any = null;
-            // 测试可注入 delays=[0,0,0] 免等待；生产走 400ms / 800ms 退避。
+            // 测试可注入 delays=[0,0,0,0] 免等待；生产走 800 / 1600 / 3200ms 退避。
             const delays = Array.isArray(deps?.invitesRetryDelays) ? deps.invitesRetryDelays : INVITES_RETRY_DELAYS;
             for (let attempt = 0; attempt < delays.length; attempt++) {
                 const delay = delays[attempt];
@@ -858,10 +866,16 @@ function createTravelService(deps: any) {
         };
         sentList.sort((a: any, b: any) => (rank[a.state] ?? 9) - (rank[b.state] ?? 9));
         // degraded=true 表示这次有列表没读到：前端据此保留上一次的名单，不把空当权威。
-        if (degraded)
-            logWarn('活动', '同游邀请列表读取降级：网关限流，已保留上次名单', {
-                module: 'activity', event: '宠物旅行邀请列表', result: 'degraded',
-            });
+        // 网关限流会连续多轮触发，同一进程内 5 分钟只记一条，避免真实问题被刷屏的 warn 淹没。
+        if (degraded) {
+            const nowMs = Date.now();
+            if (nowMs - lastInvitesDegradedLogAt >= INVITES_DEGRADED_LOG_GAP_MS) {
+                lastInvitesDegradedLogAt = nowMs;
+                logWarn('活动', '同游邀请列表读取降级：网关限流，已保留上次名单', {
+                    module: 'activity', event: '宠物旅行邀请列表', result: 'degraded',
+                });
+            }
+        }
         return { sent: sentList, received: receivedList, degraded };
     }
 
@@ -1597,8 +1611,17 @@ function createTravelService(deps: any) {
 
     async function claimInitialItem() {
         return serializeMutation(async () => {
-            const reply = await rpc('ClaimInitialItem', 'TravelClaimInitialItemReply', 'TravelClaimInitialItemReply');
-            return tripDto(plainReply(reply));
+            let reply: any;
+            try {
+                reply = await rpc('ClaimInitialItem', 'TravelClaimInitialItemReply', 'TravelClaimInitialItemReply');
+            } catch (error: any) {
+                // 1049017「初始道具已领取」是幂等的终态，不是失败：
+                // 转成 alreadyClaimed 让自动化据此永久置位进程内标记，不再每轮重发这个空请求。
+                const text = String(error?.message || error || '');
+                if (!/1049017|初始道具已领取/.test(text)) throw error;
+                return { ok: true, alreadyClaimed: true, trip: null };
+            }
+            return { ok: true, trip: tripDto(plainReply(reply)) };
         });
     }
 
