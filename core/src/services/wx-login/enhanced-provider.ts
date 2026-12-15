@@ -357,6 +357,12 @@ export async function testEnhancedConnection(options: {
 // ===== Enhanced 扫码登录（yyb 登录） =====
 
 const QR_LOGIN_PATH = '/wx/qrcodeauth';
+/**
+ * yyb 登录默认用腾讯电脑管家渠道建码。
+ * Enhanced v0.3.22 的 appstore 渠道在 pcyyb_oauth 回调仍可能被网关判 403 -107
+ * （设备标识无效或未登记）；pcmgr 走独立换票接口，不经过 pcyyb_oauth。
+ */
+export const ENHANCED_QR_PRODUCT = 'pcmgr';
 
 export interface EnhancedQrSession {
     sessionId: string;
@@ -381,13 +387,16 @@ export async function createEnhancedQr(options: {
     baseUrl: string;
     protocolToken?: string;
     timeoutMs?: number;
+    /** 扫码渠道；不传时用 pcmgr，传空串则交给 Enhanced 的默认渠道设置。 */
+    product?: string;
 }): Promise<EnhancedQrSession> {
     const baseUrl = normalizeEnhancedBaseUrl(options.baseUrl);
     const token = String(options.protocolToken || '').trim() || undefined;
+    const product = options.product === undefined ? ENHANCED_QR_PRODUCT : String(options.product).trim();
     const response = await requestJson(`${baseUrl}${QR_LOGIN_PATH}?as_base64=true`, {
         method: 'POST',
         token,
-        body: {},
+        body: product ? { product } : {},
         timeoutMs: options.timeoutMs,
     });
     if (response.status < 200 || response.status >= 300) {
@@ -422,7 +431,7 @@ export async function createEnhancedQr(options: {
         sessionId,
         imageBase64: image,
         status: String(data?.status || 'pending'),
-        product: String(data?.product || ''),
+        product: String(data?.product || product),
     };
 }
 

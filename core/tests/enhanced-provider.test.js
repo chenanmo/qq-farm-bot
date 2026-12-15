@@ -237,6 +237,7 @@ test('yyb 扫码：建码、轮询、确认与取消走 /wx/qrcodeauth', async (
     assert.match(qr.imageBase64, /^data:image\/jpeg/);
     assert.equal(calls[0].method, 'POST');
     assert.equal(calls[0].auth, 'Bearer pt');
+    assert.deepEqual(calls[0].data, { product: 'pcmgr' }, 'yyb 建码默认走 pcmgr，避开 appstore 回调 403');
 
     const polled = await pollEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt', sessionId: 'sid-1' });
     assert.equal(polled.status, 'authorized');

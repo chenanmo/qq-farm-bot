@@ -46,11 +46,13 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
 
 二维码以 base64 data URI 返回，浏览器不会去请求 Enhanced 的图片地址。若 Enhanced 只返回 `image_url`（部分版本不返回 `image_base64`），后端会带 protocol token 下载图片再转 base64；两者都没有时错误里会列出实际返回字段，便于核对 Enhanced 版本。
 
+建码请求默认携带 `product=pcmgr`（腾讯电脑管家扫码渠道）：Enhanced v0.3.22 的 `appstore` 渠道在 `pcyyb_oauth` 回调仍可能返回 403 `-107`（设备标识无效或未登记），`pcmgr` 走独立换票接口，不经过 `pcyyb_oauth`。
+
 ## 4. 登录流程
 
 1. 微信扫码登录页选择「yyb登录」（未配置 Enhanced 时禁用并提示去设置）。
 2. 后端建码，前端展示二维码，每 1.2 秒轮询一次。
-3. 状态：`pending` 等待扫码、`scanned` 已扫码待确认、`authorized` 已授权、`cancelled/expired` 失效。
+3. 状态：`pending` 等待扫码、`scanned` 已扫码待确认、`authorized`（含 Enhanced 的 `confirmed` 归一）已授权、`cancelled/expired` 失效。
 4. `authorized` 后后端调用 confirm，Enhanced 返回账号 `{ id, openid, nickname, status }`。
 5. 后端用 `ref=id` 调 `/wxapp/getCode` 取农场 Code。
 6. 添加/更新账号并写入绑定：`enhancedRef`（Enhanced 账号 id）、`enhancedOpenid`。
