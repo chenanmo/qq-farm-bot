@@ -275,6 +275,10 @@ function createDataProvider(options: DataProviderOptions) {
         markTravelCardsRead: (accountRef: string, ids: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'markTravelCardsRead', ids)
         ),
+        /** 四川图鉴进度奖励：target 是档位门槛（5/10/20/30/40） */
+        claimBookProgressReward: (accountRef: string, target: unknown) => (
+            callWorkerApi(resolveAccountRefId(accountRef), 'claimBookProgressReward', target)
+        ),
         redeemGiftCode: (accountRef: string, code: unknown) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'redeemGiftCode', code)
         ),
