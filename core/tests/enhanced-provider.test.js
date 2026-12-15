@@ -284,3 +284,53 @@ test('yyb 建码既无内联图片也无 image_url 时提示返回字段', async
         /返回字段：session_id,status,qr/,
     );
 });
+
+test('Enhanced v0.3.21+ 扫码回调失败 422：透出原因并提示重新获取二维码', async () => {
+    const { pollEnhancedQr } = require('../dist/services/wx-login/enhanced-provider');
+    stubAxios(() => ({
+        status: 422,
+        data: {
+            code: 422,
+            msg: '应用宝授权回调失败（HTTP 403）：回调请求被拒绝（设备标识无效或未登记），账号未保存',
+            data: { stage: 'appstore_oauth_callback', retryable: false },
+        },
+        headers: {},
+    }));
+    await assert.rejects(
+        () => pollEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt', sessionId: 'sid-cb' }),
+        /回调请求被拒绝.*重新获取二维码/,
+    );
+});
+
+test('Enhanced v0.3.22 建码 502：透出设备登记等具体原因', async () => {
+    const { createEnhancedQr } = require('../dist/services/wx-login/enhanced-provider');
+    stubAxios(() => ({
+        status: 502,
+        data: { code: 502, msg: '登记应用宝设备 guid 失败: subscribe 握手被拒' },
+        headers: {},
+    }));
+    await assert.rejects(
+        () => createEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt' }),
+        /登记应用宝设备 guid 失败/,
+    );
+});
+
+test('yyb 扫码确认后轮询返回 confirmed 归一为 authorized', async () => {
+    const { pollEnhancedQr } = require('../dist/services/wx-login/enhanced-provider');
+    stubAxios(() => ok({ code: 0, data: { status: 'confirmed' } }));
+    const result = await pollEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt', sessionId: 'sid-ok' });
+    assert.equal(result.status, 'authorized');
+});
+
+test('yyb 确认 409 buffer not ready：提示稍后重试或重新获取二维码', async () => {
+    const { confirmEnhancedQr } = require('../dist/services/wx-login/enhanced-provider');
+    stubAxios(() => ({
+        status: 409,
+        data: { code: 409, msg: 'buffer not ready: 地区代理授权尚未完成' },
+        headers: {},
+    }));
+    await assert.rejects(
+        () => confirmEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt', sessionId: 'sid-buf' }),
+        /授权确认未完成.*重新获取二维码/,
+    );
+});

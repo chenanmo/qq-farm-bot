@@ -1502,12 +1502,14 @@ async function loadEnhancedStatuses() {
 
 function enhancedStatusLabel(ref: string) {
   const status = enhancedAccountStatus.value[String(ref || '')]
-  if (!status)
+  if (!status || status === 'unknown')
     return '未检测'
   if (status === 'alive')
     return '存活'
   if (status === 'expired')
     return '已失效'
+  if (status === 'session_only')
+    return '需补授权'
   return status
 }
 
@@ -1517,6 +1519,8 @@ function enhancedStatusClass(ref: string) {
     return 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
   if (status === 'expired')
     return 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+  if (status === 'session_only')
+    return 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
   return 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'
 }
 
@@ -1525,7 +1529,7 @@ async function fetchEnhancedCodeForAccount(account: any) {
   if (!ref || !enhancedConfigured.value)
     return
   const status = enhancedAccountStatus.value[ref]
-  if (status && status !== 'alive') {
+  if (status === 'expired' || status === 'session_only') {
     showAlert(`YYB 账号当前状态为「${enhancedStatusLabel(ref)}」，请重新扫码绑定`, 'danger')
     return
   }

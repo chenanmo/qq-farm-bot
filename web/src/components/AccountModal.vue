@@ -182,7 +182,7 @@ async function pollYyb(sessionId: string, version: number) {
     else if (status === 'scanned') {
       wxStatus.value = '已扫码，请在手机上确认'
     }
-    else if (status === 'authorized') {
+    else if (status === 'authorized' || status === 'confirmed') {
       await confirmYybLogin(sessionId, version)
       return
     }

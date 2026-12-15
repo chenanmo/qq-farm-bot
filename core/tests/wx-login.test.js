@@ -139,6 +139,27 @@ test('轮询走 lp 域名，带官方 last 参数与渠道请求头', async () =
     }
 });
 
+test('授权回调 403 -107 提示导入本机抓包设备身份', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = async () => reply(JSON.stringify({ code: -107, msg: 'RC_NO_AUTH_ERR' }), [], 403);
+    try {
+        const session = {
+            channel: 'appstore',
+            state: 'c'.repeat(32),
+            jar: new CookieJar(),
+            uuid: 'uuid',
+            oauthCode: 'oauth-code',
+        };
+        await assert.rejects(
+            () => new WxLoginService().confirm(session),
+            /-107.*导入本机抓包设备身份/,
+        );
+    }
+    finally {
+        global.fetch = originalFetch;
+    }
+});
+
 test('授权回调 403 转成可操作的中文提示', async () => {
     const originalFetch = global.fetch;
     global.fetch = async () => reply('', [], 403);

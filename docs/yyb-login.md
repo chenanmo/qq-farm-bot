@@ -59,7 +59,7 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
 ## 5. 绑定与后续取码
 
 - 编辑已绑定账号时，yyb 登录页显示「用已绑定账号取码」，直接使用 `enhancedRef` 取 Code，无需扫码。
-- 账号卡片显示 `YYB · 存活 / 已失效 / 未检测`，数据来自 `GET /api/wx-login/enhanced/accounts`。
+- 账号卡片显示 `YYB · 存活 / 已失效 / 需补授权 / 未检测`，数据来自 `GET /api/wx-login/enhanced/accounts`（Enhanced v0.3.22 的 `session_only` 显示为「需补授权」，`unknown` 显示为「未检测」）。
 - 存活时账号卡片显示「YYB 获取最新 Code」按钮：后端取码后更新账号并自动重登；已失效会提示重新扫码绑定。
 - 未配置 integration token 时无法检测存活，显示「未检测」，按钮仍可手动尝试。
 
@@ -92,9 +92,10 @@ POST /api/wx-login/enhanced/code
 | 401 | Enhanced 令牌无效，请检查 protocol token / integration token |
 | 403 | Enhanced 拒绝了该请求，请检查 AppID 白名单或风控状态 |
 | 404 | 取码：找不到该账号 ref；扫码：会话已失效，请重新获取二维码 |
-| 409 | 该账号需要重新扫码，请先在 Enhanced 控制台处理 |
+| 409 | 取码：账号需要重新扫码；扫码：会话异常/取消/确认未完成，提示重新获取二维码 |
+| 422 | Enhanced v0.3.21+ 扫码回调失败（`retryable=false`）：直接展示原因并提示重新获取二维码 |
 | 429 | Enhanced 本地限流，请 N 秒后重试（读 Retry-After / retry_after） |
-| 502 | Enhanced 上游未返回 code，请检查目标 AppID 和账号授权状态 |
+| 502 | 取码：上游未返回 code；扫码：透出 Enhanced 设备登记/扫码失败原因 |
 | 503 | Enhanced 集成接口未启用，请配置 YYB_INTEGRATION_TOKEN |
 | 非 JSON | Enhanced 返回了非 JSON，请检查地址、反向代理和 HTTPS 配置 |
 | 信封 code ≠ 0 | 优先展示 Enhanced 返回的 msg |

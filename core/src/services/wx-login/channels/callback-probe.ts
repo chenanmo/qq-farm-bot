@@ -20,6 +20,8 @@ export interface ProbeOutcome<T> {
     status: number;
     value?: T;
     attempt?: string;
+    /** 最后一次失败尝试里的数字业务码（如 -107），用于触发对应中文提示。 */
+    bizCode?: number | null;
 }
 
 /**
@@ -36,6 +38,7 @@ export async function probeCallback<T>(
     baseJar: CookieJar | null = null,
 ): Promise<ProbeOutcome<T>> {
     let failureStatus = 0;
+    let failureBizCode: number | null = null;
     for (const attempt of attempts) {
         // 每次尝试都从会话身份（.qq.com 设备 Cookie）出发；缺这套 Cookie 网关会直接 -107。
         const jar = baseJar ? baseJar.clone() : new CookieJar();
@@ -76,7 +79,10 @@ export async function probeCallback<T>(
             responseBody: value === null ? text.slice(0, 180).replace(/\s+/g, ' ') : '',
         });
         if (value !== null) return { ok: true, status: res.status, value, attempt: attempt.name };
-        if (!failureStatus) failureStatus = res.status;
+        if (!failureStatus) {
+            failureStatus = res.status;
+            failureBizCode = bizCode;
+        }
     }
-    return { ok: false, status: failureStatus };
+    return { ok: false, status: failureStatus, bizCode: failureBizCode };
 }

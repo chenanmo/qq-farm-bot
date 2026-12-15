@@ -90,9 +90,23 @@ function throwForStatus(status: number, data: any, headers: any, scope: 'account
                 ? 'Enhanced 扫码会话已失效，请重新获取二维码'
                 : 'Enhanced 中找不到该账号 ref，请检查账号 ID/OpenID', status);
         case 409:
-            throw new EnhancedError(scope === 'qr'
-                ? 'Enhanced 扫码会话状态异常，请重新获取二维码'
-                : '该账号需要重新扫码，请先在 Enhanced 控制台处理', status);
+            if (scope === 'qr') {
+                const msg = envelopeMessage(data);
+                if (/buffer not ready/i.test(msg))
+                    throw new EnhancedError('Enhanced 授权确认未完成（buffer not ready），请稍后重试或重新获取二维码', status);
+                if (/cancelled/i.test(msg))
+                    throw new EnhancedError('Enhanced 扫码会话已取消，请重新获取二维码', status);
+                throw new EnhancedError('Enhanced 扫码会话状态异常，请重新获取二维码', status);
+            }
+            throw new EnhancedError('该账号需要重新扫码，请先在 Enhanced 控制台处理', status);
+        case 422: {
+            // Enhanced v0.3.21+：应用宝/手游助手回调失败返回 422，且 data.retryable=false。
+            const msg = envelopeMessage(data);
+            if (scope === 'qr') {
+                throw new EnhancedError(msg ? `${msg}，请重新获取二维码` : 'Enhanced 微信授权回调失败，请重新获取二维码', status);
+            }
+            throw new EnhancedError(msg || 'Enhanced 请求参数被拒绝，请检查 AppID 和账号配置', status);
+        }
         case 429:
             throw new EnhancedError(
                 retryAfter > 0 ? `Enhanced 本地限流，请 ${retryAfter} 秒后重试` : 'Enhanced 本地限流，请稍后重试',
@@ -100,11 +114,17 @@ function throwForStatus(status: number, data: any, headers: any, scope: 'account
                 retryAfter,
             );
         case 502:
+            if (scope === 'qr') {
+                const msg = envelopeMessage(data);
+                throw new EnhancedError(msg ? `Enhanced 扫码失败：${msg}` : 'Enhanced 扫码服务请求失败，请稍后重试', status);
+            }
             throw new EnhancedError('Enhanced 上游未返回 code，请检查目标 AppID 和账号授权状态', status);
         case 503:
             throw new EnhancedError('Enhanced 集成接口未启用，请配置 YYB_INTEGRATION_TOKEN', status);
-        default:
-            throw new EnhancedError(`Enhanced 请求失败（HTTP ${status}）`, status);
+        default: {
+            const msg = envelopeMessage(data);
+            throw new EnhancedError(msg || `Enhanced 请求失败（HTTP ${status}）`, status);
+        }
     }
 }
 
@@ -422,7 +442,9 @@ export async function pollEnhancedQr(options: {
         throwForStatus(response.status, response.data, response.headers, 'qr');
     }
     const data = unwrapEnvelope(response.data);
-    return { status: String(data?.status || 'pending') };
+    const rawStatus = String(data?.status || 'pending');
+    // Enhanced 确认完成后再次轮询会返回 confirmed，对前端等同 authorized。
+    return { status: rawStatus === 'confirmed' ? 'authorized' : rawStatus };
 }
 
 /** 确认扫码：Enhanced 保存并激活账号，返回该账号的身份信息。 */

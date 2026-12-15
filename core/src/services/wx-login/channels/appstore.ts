@@ -289,7 +289,7 @@ export const appstoreChannel: ScanChannel = {
             ctx.jar,
         );
         if (!outcome.ok || !outcome.value) {
-            throw new ChannelExchangeError('appstore', 'oauth_callback', `HTTP ${outcome.status}`);
+            throw new ChannelExchangeError('appstore', 'oauth_callback', `HTTP ${outcome.status}`, outcome.bizCode ?? null);
         }
         const { openid, accessToken, refreshToken, loginType, expiresIn } = outcome.value;
         const { loginBuffer, hostAppId } = await requestLoginBuffer({ openid, accessToken, refreshToken }, timeout);
