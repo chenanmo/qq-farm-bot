@@ -363,6 +363,17 @@ const QR_LOGIN_PATH = '/wx/qrcodeauth';
  * （设备标识无效或未登记）；pcmgr 走独立换票接口，不经过 pcyyb_oauth。
  */
 export const ENHANCED_QR_PRODUCT = 'pcmgr';
+export const ENHANCED_QR_PRODUCTS = Object.freeze([
+    { id: 'pcmgr', label: '腾讯电脑管家', description: '默认渠道，独立换票，不经过应用宝回调' },
+    { id: 'appstore', label: '应用宝', description: '官方应用宝客户端渠道' },
+    { id: 'gameassist', label: '腾讯手游助手', description: '腾讯手游助手渠道' },
+    { id: 'ldplayer', label: '雷电模拟器', description: '雷电渠道，一次性票据，掉线需重扫' },
+    { id: 'qbbrowser', label: 'QQ 浏览器', description: 'QQ 浏览器独立扫码渠道' },
+]);
+export function isEnhancedQrProduct(value: unknown): boolean {
+    const id = String(value || '').trim().toLowerCase();
+    return ENHANCED_QR_PRODUCTS.some(item => item.id === id);
+}
 
 export interface EnhancedQrSession {
     sessionId: string;

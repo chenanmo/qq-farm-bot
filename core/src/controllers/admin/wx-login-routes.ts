@@ -11,7 +11,7 @@ const { listChannels, getChannel, isChannelAvailable } = require('../../services
 const store = require('../../models/store');
 const { createModuleLogger } = require('../../services/logger');
 const wxLoginRouteLogger = createModuleLogger('wx-login');
-const { getEnhancedCode, listEnhancedAccounts, testEnhancedConnection, createEnhancedQr, pollEnhancedQr, confirmEnhancedQr, cancelEnhancedQr, EnhancedError } = require('../../services/wx-login/enhanced-provider');
+const { getEnhancedCode, listEnhancedAccounts, testEnhancedConnection, createEnhancedQr, pollEnhancedQr, confirmEnhancedQr, cancelEnhancedQr, EnhancedError, ENHANCED_QR_PRODUCT, ENHANCED_QR_PRODUCTS, isEnhancedQrProduct } = require('../../services/wx-login/enhanced-provider');
 
 const TARGET_APP_ID = 'wx5306c5978fdb76e4';
 const TASK_TTL_MS = 110_000;
@@ -141,19 +141,30 @@ function mountWxLoginRoutes(app: Application, ctx: AdminContext): void {
         return Math.max(Number(settings.enhancedTimeoutMs) || 0, floorMs);
     }
 
+    // yyb 登录可选的 Enhanced 扫码渠道。
+    app.get('/api/wx-login/enhanced/products', (_req, res) => {
+        res.json({ ok: true, data: { products: ENHANCED_QR_PRODUCTS, default_product: ENHANCED_QR_PRODUCT } });
+    });
+
     // yyb 登录：由 Enhanced 生成并托管扫码，确认后 Enhanced 自动保存账号。
-    app.post('/api/wx-login/enhanced/qr', async (_req, res) => {
+    app.post('/api/wx-login/enhanced/qr', async (req, res) => {
         const settings = enhancedQrSettings(res);
         if (!settings) return;
+        const requestedProduct = typeof req.body?.product === 'string' ? req.body.product.trim().toLowerCase() : '';
+        if (requestedProduct && !isEnhancedQrProduct(requestedProduct)) {
+            return res.status(400).json({ ok: false, error: '不支持的 yyb 扫码渠道，请重新选择' });
+        }
         try {
             const result = await createEnhancedQr({
                 baseUrl: settings.enhancedBaseUrl,
                 protocolToken: settings.enhancedProtocolToken,
                 timeoutMs: qrTimeout(settings, 50_000),
+                product: requestedProduct || ENHANCED_QR_PRODUCT,
             });
             wxLoginRouteLogger.info('yyb 建码成功', {
                 event: 'enhanced_qr_created',
                 sessionId: result.sessionId,
+                product: result.product,
                 imageLength: result.imageBase64.length,
             });
             res.json({ ok: true, data: result });

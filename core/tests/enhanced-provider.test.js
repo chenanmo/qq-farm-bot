@@ -286,6 +286,21 @@ test('yyb 建码既无内联图片也无 image_url 时提示返回字段', async
     );
 });
 
+test('yyb 建码支持选择扫码渠道', async () => {
+    const { createEnhancedQr, ENHANCED_QR_PRODUCTS, isEnhancedQrProduct } = require('../dist/services/wx-login/enhanced-provider');
+    assert.deepEqual(ENHANCED_QR_PRODUCTS.map(item => item.id), ['pcmgr', 'appstore', 'gameassist', 'ldplayer', 'qbbrowser']);
+    assert.equal(isEnhancedQrProduct('appstore'), true);
+    assert.equal(isEnhancedQrProduct('unknown'), false);
+    const calls = [];
+    stubAxios((config) => {
+        calls.push(config);
+        return ok({ code: 0, data: { session_id: 'sid-p', status: 'pending', image_base64: 'data:image/jpeg;base64,AAAA', product: 'appstore' } });
+    });
+    const qr = await createEnhancedQr({ baseUrl: 'http://e.local', protocolToken: 'pt', product: 'appstore' });
+    assert.deepEqual(calls[0].data, { product: 'appstore' });
+    assert.equal(qr.product, 'appstore');
+});
+
 test('Enhanced v0.3.21+ 扫码回调失败 422：透出原因并提示重新获取二维码', async () => {
     const { pollEnhancedQr } = require('../dist/services/wx-login/enhanced-provider');
     stubAxios(() => ({

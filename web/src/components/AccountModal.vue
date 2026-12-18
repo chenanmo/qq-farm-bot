@@ -95,11 +95,56 @@ function onWxChannelChange() {
 const enhancedConfigured = computed(() => loginSettingsLoaded.value
   && loginSettings.value.enhancedEnabled
   && !!loginSettings.value.enhancedBaseUrl.trim())
-const wxSource = ref<'scan' | 'yyb'>('scan')
+const wxSource = ref<'scan' | 'yyb'>('yyb')
 const yybLoading = ref(false)
 const yybSessionId = ref('')
+const yybProduct = ref('pcmgr')
+const YYB_PRODUCT_FALLBACK = [
+  { id: 'pcmgr', label: '腾讯电脑管家', description: '默认渠道，独立换票，不经过应用宝回调' },
+  { id: 'appstore', label: '应用宝', description: '官方应用宝客户端渠道' },
+  { id: 'gameassist', label: '腾讯手游助手', description: '腾讯手游助手渠道' },
+  { id: 'ldplayer', label: '雷电模拟器', description: '雷电渠道，一次性票据，掉线需重扫' },
+  { id: 'qbbrowser', label: 'QQ 浏览器', description: 'QQ 浏览器独立扫码渠道' },
+]
+const yybProducts = ref([...YYB_PRODUCT_FALLBACK])
+const yybProductOptions = computed(() => yybProducts.value.map(item => ({
+  label: item.label,
+  value: item.id,
+})))
+const yybProductDescription = computed(() => {
+  const active = yybProducts.value.find(item => item.id === yybProduct.value)
+  return active?.description || ''
+})
 let yybPollTimer: ReturnType<typeof setTimeout> | undefined
 let yybFlowVersion = 0
+
+async function loadYybProducts() {
+  try {
+    const { data } = await api.get('/api/wx-login/enhanced/products', { timeout: 15000, skipErrorToast: true } as any)
+    const list = data?.data?.products
+    if (data?.ok && Array.isArray(list) && list.length) {
+      yybProducts.value = list.map((item: any) => ({
+        id: String(item.id || ''),
+        label: String(item.label || item.id || ''),
+        description: String(item.description || ''),
+      })).filter((item: any) => item.id)
+      const fallback = String(data?.data?.default_product || 'pcmgr')
+      if (!yybProducts.value.some(item => item.id === yybProduct.value))
+        yybProduct.value = yybProducts.value.some(item => item.id === fallback) ? fallback : yybProducts.value[0]!.id
+      return
+    }
+  }
+  catch {
+    // 旧服务端没有渠道列表接口时使用前端内置列表。
+  }
+  if (!yybProducts.value.some(item => item.id === yybProduct.value))
+    yybProduct.value = 'pcmgr'
+}
+
+function onYybProductChange() {
+  if (props.show && activeLoginTab.value === 'wx_qr' && wxSource.value === 'yyb' && enhancedConfigured.value)
+    void startYybLogin()
+}
 
 function stopYybFlow() {
   yybFlowVersion += 1
@@ -140,7 +185,7 @@ async function startYybLogin() {
   wxQrUrl.value = ''
   yybLoading.value = true
   try {
-    const { data } = await api.post('/api/wx-login/enhanced/qr', {}, { timeout: 55000, skipErrorToast: true } as any)
+    const { data } = await api.post('/api/wx-login/enhanced/qr', { product: yybProduct.value }, { timeout: 55000, skipErrorToast: true } as any)
     if (version !== yybFlowVersion)
       return
     if (!data)
@@ -430,12 +475,26 @@ async function loadLoginSettings() {
   finally {
     if (requestVersion === loginSettingsRequestVersion) {
       loginSettingsLoaded.value = true
+      if (!enhancedConfigured.value && wxSource.value === 'yyb')
+        wxSource.value = 'scan'
       if (activeLoginTab.value === 'wx_qr' && !loginSettings.value.wechatQrLogin)
         activeLoginTab.value = 'code'
       if (activeLoginTab.value === 'qq_qr' && !loginSettings.value.qqQrLogin)
         activeLoginTab.value = 'code'
       if (activeLoginTab.value === 'qq_qr' && loginSettings.value.qqQrLogin && !qqTaskId.value)
         void startQqLogin()
+      if (props.show && activeLoginTab.value === 'wx_qr' && loginSettings.value.wechatQrLogin) {
+        if (enhancedConfigured.value && wxSource.value === 'yyb') {
+          if (!yybSessionId.value && !yybLoading.value) {
+            if (wxTaskId.value || wxLoading.value)
+              resetWxLogin()
+            void startYybLogin()
+          }
+        }
+        else if (wxSource.value === 'scan' && !wxTaskId.value && !wxLoading.value && !yybSessionId.value) {
+          void startWxLogin()
+        }
+      }
     }
   }
 }
@@ -840,8 +899,9 @@ watch(() => props.show, (newVal) => {
     errorMessage.value = ''
     activeLoginTab.value = 'code'
     resetWxLogin()
-    wxSource.value = 'scan'
+    wxSource.value = 'yyb'
     void loadWxChannels()
+    void loadYybProducts()
     void loadLoginSettings()
     if (props.editData) {
       form.name = props.editData.name || ''
@@ -972,11 +1032,11 @@ onBeforeUnmount(() => {
           <div>
             <NRadioGroup v-model:value="wxSource" name="wx-login-source" :disabled="wxLoading || yybLoading" @update:value="onWxSourceChange">
               <div class="flex gap-5">
-                <NRadio value="scan">
-                  微信扫码
-                </NRadio>
                 <NRadio value="yyb" :disabled="!enhancedConfigured">
                   yyb登录
+                </NRadio>
+                <NRadio value="scan">
+                  微信扫码
                 </NRadio>
               </div>
             </NRadioGroup>
@@ -985,6 +1045,19 @@ onBeforeUnmount(() => {
             </p>
             <p v-else-if="wxSource === 'yyb'" class="mt-1.5 text-xs" :style="{ color: 'var(--theme-text)', opacity: 0.65 }">
               由 Enhanced 托管扫码，登录成功后自动绑定该账号，之后可直接获取 Code。
+            </p>
+          </div>
+          <div v-if="wxSource === 'yyb'" class="space-y-1.5">
+            <BaseSelect
+              v-model="yybProduct"
+              label="yyb 扫码渠道"
+              placeholder="请选择 yyb 扫码渠道"
+              :options="yybProductOptions"
+              :disabled="yybLoading"
+              @change="onYybProductChange"
+            />
+            <p v-if="yybProductDescription" class="text-xs" :style="{ color: 'var(--theme-text)', opacity: 0.65 }">
+              {{ yybProductDescription }}
             </p>
           </div>
           <div v-if="wxSource === 'scan'" class="space-y-1.5">
