@@ -424,9 +424,10 @@ export interface QingMeiActivityDto {
   ingredients: QingMeiIngredientDto[]
   balance: string | null
   balanceKnown: boolean
+  rewardBalance: string | null
+  rewardBalanceKnown: boolean
   baseGold: string
   basePrice: string
-  guaranteedPrice: string
   currentRound: number
   started: boolean
   maxRounds: number
@@ -1042,8 +1043,8 @@ function normalizeQingMei(value: unknown): QingMeiActivityDto | null {
   return {
     activityId: text(raw.activityId, raw.activity_id),
     dailyActivityId: text(raw.dailyActivityId, raw.daily_activity_id),
-    name: text(raw.name, '青酿换万金'),
-    title: text(raw.title, raw.name, '青酿换万金'),
+    name: text(raw.name, '琼酿换万金'),
+    title: text(raw.title, raw.name, '琼酿换万金'),
     startTime: toMilliseconds(first(raw.startTime, raw.start_time)),
     endTime: toMilliseconds(first(raw.endTime, raw.end_time)),
     rules: normalizeRules(raw.rules),
@@ -1066,9 +1067,10 @@ function normalizeQingMei(value: unknown): QingMeiActivityDto | null {
     }),
     balance: raw.balance === null || raw.balance === undefined ? null : text(raw.balance),
     balanceKnown: bool(raw.balanceKnown),
+    rewardBalance: raw.rewardBalance === null || raw.rewardBalance === undefined ? null : text(raw.rewardBalance),
+    rewardBalanceKnown: bool(raw.rewardBalanceKnown),
     baseGold: text(raw.baseGold),
     basePrice: text(raw.basePrice),
-    guaranteedPrice: text(raw.guaranteedPrice),
     currentRound: finiteNumber(raw.currentRound) || 0,
     started: bool(raw.started),
     maxRounds: finiteNumber(raw.maxRounds) || 3,
@@ -1794,6 +1796,14 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     const clientStartedAt = Date.now()
     loading.value = true
     error.value = ''
+    // 详情接口是合并进当前快照的：切到另一个账号时先清掉旧账号快照，
+    // 否则新账号请求失败、超时或尚未返回时会继续显示旧账号的“已领取”状态。
+    if (loadedAccountId.value !== requestedAccountId) {
+      snapshot.value = normalizeActivitySnapshot({})
+      loadedAccountId.value = ''
+      serverClockOffset.value = 0
+      clearWeatherFriends()
+    }
     try {
       let detail: unknown
       let detailKey: 'season' | 'qixi' | 'qingMei' | 'charity' | 'weather' | null = null
@@ -1955,6 +1965,21 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
       }
       else {
         await load(requestedAccountId, true)
+      }
+      if (key === 'claimQingMeiSeed' && snapshot.value.qingMei) {
+        // 服务端提示“已经领取”（1034014）同样视为今日已领取，避免按钮一直停留在可领取。
+        const qingMei = snapshot.value.qingMei
+        snapshot.value = {
+          ...snapshot.value,
+          qingMei: {
+            ...qingMei,
+            dailySeed: { ...qingMei.dailySeed, claimed: true },
+            actions: {
+              ...qingMei.actions,
+              claimSeed: { enabled: false, available: false, availabilityKnown: true },
+            },
+          },
+        }
       }
       if (key === 'claimCharityProgress') {
         const claimedTarget = text(resultRecord.target)

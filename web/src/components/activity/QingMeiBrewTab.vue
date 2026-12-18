@@ -31,6 +31,8 @@ const quotes = computed(() => (props.activity?.quoteTotals || []).map((total, in
   unitPrice: props.activity?.quotePrices[index] || '0',
   total,
 })))
+const seed = computed(() => props.activity?.dailySeed?.reward || null)
+const seedCount = computed(() => seed.value?.count || '24')
 
 function mutantTypeLabel(item: { mutantTypeNames?: string[], mutantTypes?: string[] }) {
   if (item.mutantTypeNames?.length)
@@ -76,27 +78,53 @@ function itemCount(uid: string) {
   <div class="qingmei-page">
     <header class="qingmei-hero">
       <span class="qingmei-kicker">限时酿造</span>
-      <h1>{{ activity?.name || '青酿换万金' }}</h1>
-      <p>投入青梅，逐轮查看报价，在合适的时机出售。</p>
+      <h1>{{ activity?.name || '琼酿换万金' }}</h1>
+      <p>投入黑布林，逐轮查看报价，在合适的时机出售紫琼酿。</p>
     </header>
 
-    <section v-if="activity" class="qingmei-panel balance-panel">
-      <div class="ingredient">
-        <img v-if="activity.ingredient.image" :src="activity.ingredient.image" alt="青梅">
-        <div>
-          <span>可用青梅</span>
-          <strong>{{ activity.balanceKnown ? activity.balance : '--' }}</strong>
+    <div v-if="activity" class="resource-grid">
+      <section class="qingmei-panel seed-panel">
+        <div class="panel-card-head">
+          <span>今日种子</span>
+          <span v-if="activity.dailySeed?.claimed" class="status-tag">今日已领取</span>
         </div>
-      </div>
-      <button
-        type="button"
-        class="seed-button"
-        :disabled="busy || activity.dailySeed?.claimed"
-        @click="emit('claimSeed')"
-      >
-        {{ activity.dailySeed?.claimed ? '今日已领取' : '领取今日青梅种子' }}
-      </button>
-    </section>
+        <div class="resource-row">
+          <img v-if="seed?.image" :src="seed.image" alt="黑布林种子">
+          <div class="resource-info">
+            <strong>{{ seed?.name || '黑布林种子' }} <em>× {{ seedCount }}</em></strong>
+            <p>每日限领 1 次，领取后去农场种植；收获的黑布林只能用于本活动酿制</p>
+          </div>
+        </div>
+        <div class="resource-foot">
+          <small>{{ activity.dailySeed?.claimed ? `今日已入账 ${seedCount} 个` : '每日 0 点刷新领取次数' }}</small>
+          <button
+            type="button"
+            class="seed-button"
+            :disabled="busy || activity.dailySeed?.claimed"
+            @click="emit('claimSeed')"
+          >
+            {{ activity.dailySeed?.claimed ? '种子已领取' : '领取今日黑布林种子' }}
+          </button>
+        </div>
+      </section>
+
+      <section class="qingmei-panel material-panel">
+        <div class="panel-card-head">
+          <span>我的材料</span>
+        </div>
+        <div class="resource-row">
+          <img v-if="activity.ingredient.image" :src="activity.ingredient.image" alt="黑布林">
+          <div class="resource-info">
+            <strong>{{ activity.ingredient.name || '黑布林' }} <em>× {{ activity.balanceKnown ? activity.balance : '--' }}</em></strong>
+            <p>活动期间不可出售，成熟后自动收获进背包；活动结束后恢复可售</p>
+          </div>
+        </div>
+        <div class="resource-foot reward-balance-row">
+          <span>金豆豆余额</span>
+          <strong>{{ activity.rewardBalanceKnown ? activity.rewardBalance : '--' }}</strong>
+        </div>
+      </section>
+    </div>
 
     <section v-if="activity" class="qingmei-panel brew-panel">
       <div class="section-heading">
@@ -104,7 +132,6 @@ function itemCount(uid: string) {
           <span>本轮酿造</span>
           <strong>{{ activity.currentRound ? `第 ${activity.currentRound}/${activity.maxRounds} 轮` : '尚未开始' }}</strong>
         </div>
-        <span class="base-price">保底单价 {{ activity.guaranteedPrice || activity.basePrice || '0' }}</span>
       </div>
 
       <div v-if="!activity.started" class="brew-setup">
@@ -117,7 +144,7 @@ function itemCount(uid: string) {
           <div v-for="item in ingredients" :key="item.key" class="ingredient-choice" :class="{ selected: selectedUids.has(item.uid) }">
             <button type="button" class="ingredient-toggle" :disabled="busy" :aria-pressed="selectedUids.has(item.uid)" @click="toggleIngredient(item.uid)">
               <img v-if="item.image" :src="item.image" alt="">
-              <span><strong>{{ item.name || '青梅果实' }}</strong><small>UID {{ item.uid }} · 背包拥有 x{{ item.count }}<template v-if="mutantTypeLabel(item)"> · 变异 {{ mutantTypeLabel(item) }}</template></small></span>
+              <span><strong>{{ item.name || '黑布林' }}</strong><small>UID {{ item.uid }} · 背包拥有 x{{ item.count }}<template v-if="mutantTypeLabel(item)"> · 变异 {{ mutantTypeLabel(item) }}</template></small></span>
               <span class="selection-mark"><span v-if="selectedUids.has(item.uid)" class="i-carbon-checkmark" /></span>
             </button>
             <div class="count-control">
@@ -168,7 +195,7 @@ function itemCount(uid: string) {
           </button>
         </div>
         <p v-if="quotes.length === 0" class="first-quote-hint">
-          青梅已投入，点击继续酿造生成首轮报价。
+          黑布林已投入，点击继续酿造生成首轮报价。
         </p>
       </template>
     </section>
@@ -181,7 +208,7 @@ function itemCount(uid: string) {
     </section>
 
     <div v-else-if="!activity" class="qingmei-empty">
-      当前账号暂未发现青酿活动
+      当前账号暂未发现琼酿换万金活动
     </div>
   </div>
 </template>
@@ -232,34 +259,97 @@ function itemCount(uid: string) {
   background: rgba(255, 255, 255, 0.66);
   box-shadow: 0 10px 26px rgba(38, 68, 57, 0.07);
 }
-.balance-panel {
+.resource-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.resource-grid .qingmei-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 0;
+}
+.seed-panel {
+  border-color: rgba(201, 154, 71, 0.26) !important;
+  background: linear-gradient(135deg, rgba(255, 250, 238, 0.88), rgba(255, 255, 255, 0.68)) !important;
+}
+.material-panel {
+  background: linear-gradient(135deg, rgba(236, 247, 240, 0.86), rgba(255, 255, 255, 0.68)) !important;
+}
+.panel-card-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  color: #718276;
+  font-size: 12px;
+  font-weight: var(--fw-700);
 }
-.ingredient {
+.status-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #5b7c6a;
+  background: #dfeee5;
+  font-size: 10px;
+  font-weight: var(--fw-700);
+}
+.resource-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
 }
-.ingredient img {
+.resource-row > img {
   width: 48px;
   height: 48px;
+  flex: 0 0 48px;
   object-fit: contain;
 }
-.ingredient div,
-.section-heading div {
+.resource-info {
   display: flex;
+  min-width: 0;
   flex-direction: column;
+  gap: 3px;
 }
-.ingredient span,
-.section-heading span {
+.resource-info strong {
+  color: #203a32;
+  font-size: 20px;
+  line-height: 1.2;
+}
+.resource-info strong em {
+  color: #2e8a66;
+  font-style: normal;
+}
+.seed-panel .resource-info strong em {
+  color: #8d633f;
+}
+.resource-info p {
+  margin: 0;
+  color: #718276;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.resource-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+}
+.resource-foot small,
+.reward-balance-row span {
   color: #718276;
   font-size: 11px;
 }
-.ingredient strong {
-  font-size: 22px;
+.reward-balance-row {
+  padding-top: 8px;
+  border-top: 1px solid rgba(49, 82, 70, 0.1);
+}
+.reward-balance-row strong {
+  color: #b06d2c;
+  font-size: 15px;
 }
 .seed-button,
 .start-controls button,
@@ -279,6 +369,14 @@ function itemCount(uid: string) {
   opacity: 0.5;
   cursor: not-allowed;
 }
+.section-heading div {
+  display: flex;
+  flex-direction: column;
+}
+.section-heading span {
+  color: #718276;
+  font-size: 11px;
+}
 .section-heading {
   display: flex;
   align-items: flex-start;
@@ -289,13 +387,6 @@ function itemCount(uid: string) {
 .section-heading strong {
   margin-top: 2px;
   font-size: 18px;
-}
-.base-price {
-  padding: 4px 7px;
-  border-radius: 4px;
-  color: #8d633f !important;
-  background: #fff8df;
-  border: 1px solid #ead9ad;
 }
 .brew-setup {
   display: grid;
@@ -513,8 +604,11 @@ function itemCount(uid: string) {
   text-align: center;
   color: #5e7569;
 }
-@media (max-width: 360px) {
-  .balance-panel {
+@media (max-width: 760px) {
+  .resource-grid {
+    grid-template-columns: 1fr;
+  }
+  .resource-foot {
     align-items: stretch;
     flex-direction: column;
   }

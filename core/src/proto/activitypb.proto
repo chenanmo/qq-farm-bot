@@ -335,6 +335,8 @@ message QingMeiBrewData {
     int64 base_price = 7;
     repeated int64 ingredient_item_ids = 8 [packed = true];
     int64 guaranteed_price = 9;
+    // 出售结算发放的道具 ID（2026-12-18 琼酿换万金实机 1005，即金豆豆）。
+    int64 reward_item_id = 10;
 }
 
 message QixiBridgeStage {

@@ -33,17 +33,17 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'pet'
   if (activity.detailTarget === 'weather')
     return 'weather'
-  if (activity.detailTarget === 'yishuhuanfu' || activity.activityIds.some(id => ['2026111707', '2026111708', '2026111709'].includes(id)))
-    return 'yishuhuanfu'
-  if (activity.detailTarget === 'trip' || activity.detailTarget === 'pass' || activity.detailTarget === 'map' || activity.detailTarget === 'memory')
-    return 'chuanshu'
   if (activity.detailTarget === 'charity')
     return 'charity'
   if (activity.detailTarget === 'qixi')
     return 'qixi'
   if (activity.detailTarget === 'qingmei')
     return 'qingmei'
-  if (activity.detailTarget)
+  if (activity.detailTarget === 'yishuhuanfu')
+    return 'yishuhuanfu'
+  if (activity.detailTarget === 'trip' || activity.detailTarget === 'pass' || activity.detailTarget === 'map' || activity.detailTarget === 'memory')
+    return 'chuanshu'
+  if (activity.detailTarget === 'travel' || activity.detailTarget === 'constellation' || activity.detailTarget === 'shop' || activity.detailTarget === 'solar')
     return 'stellar'
 
   const activityIds = new Set(activity.activityIds.map(id => id.trim()))
@@ -53,10 +53,12 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'weather'
   if (['2026081800', '2026081801', '2026081802'].some(id => activityIds.has(id)))
     return 'qixi'
-  if (['2026081200', '2026081201', '2026081202'].some(id => activityIds.has(id)))
+  if (['2026081200', '2026081201', '2026081202', '2026121700', '2026121701', '2026121702'].some(id => activityIds.has(id)))
     return 'qingmei'
   if (['2026090900', '2026090901'].some(id => activityIds.has(id)))
     return 'charity'
+  if (['2026111707', '2026111708', '2026111709'].some(id => activityIds.has(id)))
+    return 'yishuhuanfu'
   if (['2026122500', '2026122501'].some(id => activityIds.has(id)))
     return 'chuanshu'
 
@@ -67,10 +69,12 @@ function inferGameplayKey(activity: ActivityDirectoryItemDto): ActivityGameplayK
     return 'weather'
   if (name.includes('鹊桥寄情'))
     return 'qixi'
-  if (name.includes('青梅') || name.includes('青酿'))
+  if (name.includes('青梅') || name.includes('青酿') || name.includes('琼酿') || name.includes('黑布林'))
     return 'qingmei'
   if (name.includes('公益小红花'))
     return 'charity'
+  if (name.includes('以薯换福'))
+    return 'yishuhuanfu'
   if (/千星|星砂|星宿|节令/.test(name))
     return 'stellar'
   return null

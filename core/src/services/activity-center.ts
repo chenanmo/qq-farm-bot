@@ -349,6 +349,7 @@ const {
     activityWindowIsActive,
     serializeMutation,
     getActivityCenterSnapshot,
+    getUserState: () => require('../utils/network').getUserState(),
 });
 
 function readBagBalances(bagReply: any, currencyIds: string[]): Map<string, string> {
