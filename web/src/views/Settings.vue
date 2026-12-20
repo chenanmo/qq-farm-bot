@@ -14,6 +14,7 @@ import ConfirmModal from '@/components/ConfirmModal.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import AutomationSettingsForm from '@/components/settings/AutomationSettingsForm.vue'
 import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
+import DockerUpdatePanel from '@/components/settings/DockerUpdatePanel.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import ReleaseRollbackPanel from '@/components/settings/ReleaseRollbackPanel.vue'
 import GameResourceSyncPanel from '@/components/settings/GameResourceSyncPanel.vue'
@@ -3115,6 +3116,8 @@ onBeforeUnmount(() => {
                   重新加载
                 </BaseButton>
               </div>
+
+              <DockerUpdatePanel />
             </section>
           </div>
         </div>

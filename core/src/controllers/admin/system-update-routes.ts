@@ -3,6 +3,7 @@ import type { AdminContext } from './context';
 export {};
 
 const systemUpdate = require('../../services/system-update');
+const dockerUpdater = require('../../services/docker-updater');
 const { createAuthRequired, handleApiError } = require('./middleware');
 
 function sendUpdateError(res: Response, err: any): void {
@@ -51,6 +52,33 @@ function mountSystemUpdateRoutes(app: Application, ctx: AdminContext): void {
         try {
             const pullFirst = req.body?.pullFirst !== false;
             const data = await systemUpdate.applySystemUpdate({ pullFirst });
+            res.json({ ok: true, data });
+        } catch (err: any) {
+            sendUpdateError(res, err);
+        }
+    });
+
+    app.get('/api/system/update/docker/status', authRequired, async (_req: Request, res: Response) => {
+        try {
+            const data = dockerUpdater.getDockerUpdaterStatus();
+            res.json({ ok: true, data });
+        } catch (err: any) {
+            sendUpdateError(res, err);
+        }
+    });
+
+    app.post('/api/system/update/docker/host/approve', authRequired, async (_req: Request, res: Response) => {
+        try {
+            const data = dockerUpdater.approveHostUpdate();
+            res.json({ ok: true, data });
+        } catch (err: any) {
+            sendUpdateError(res, err);
+        }
+    });
+
+    app.post('/api/system/update/docker/host/dismiss', authRequired, async (_req: Request, res: Response) => {
+        try {
+            const data = dockerUpdater.dismissHostUpdate();
             res.json({ ok: true, data });
         } catch (err: any) {
             sendUpdateError(res, err);

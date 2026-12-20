@@ -1,30 +1,53 @@
 services:
-  qq-farm-bot:
-    build: &app-build
-      context: .
-      dockerfile: core/Dockerfile
-      args:
-        NODE_IMAGE: ${NODE_IMAGE:-node:20.19.6-alpine3.21}
-        PNPM_VERSION: ${PNPM_VERSION:-10.30.2}
-        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org/}
-    image: qq-farm-bot:latest
-    container_name: qq-farm-bot
+  host:
+    image: ${HOST_IMAGE:-chenanmo/qq-farm-host:latest}
+    container_name: qq-farm-host
     restart: unless-stopped
+    command: ["node", "dist/session/host.js"]
+    volumes:
+      - ./runtime:/app/runtime
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - FARM_HOST_DATA_DIR=/app/runtime/session-host-data
+      - FARM_RUNTIME_DIR=/app/runtime
+      - FARM_SESSION_SOCKET=/app/runtime/session-host.sock
+      - FARM_RELEASE_ID=docker-host
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('./dist/session/ipc').SessionClient.open('control').then(c => c.close()).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
+    stop_grace_period: 20s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app:
+    image: ${APP_IMAGE:-chenanmo/qq-farm-app:latest}
+    container_name: qq-farm-app
+    restart: unless-stopped
+    depends_on:
+      host:
+        condition: service_healthy
     ports:
       - "${PORT:-3008}:3007"
-    depends_on:
-      session-host:
-        condition: service_healthy
+    stop_grace_period: 20s
     volumes:
-      - qq-farm-runtime:/app/runtime
-      - qq-farm-data:/app/core/data
-      - qq-farm-logs:/app/core/data/logs
+      - ./data:/app/core/data
+      - ./runtime:/app/runtime
+      - ./updater:/app/updater
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - NODE_ENV=production
       - ADMIN_PORT=3007
+      - FARM_DATA_DIR=/app/core/data
       - FARM_RUNTIME_DIR=/app/runtime
       - FARM_SESSION_SOCKET=/app/runtime/session-host.sock
+      - FARM_UPDATER_STATE_DIR=/app/updater
+      - FARM_RELEASE_ID=docker
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:3007/api/game-version"]
       interval: 30s
@@ -37,28 +60,34 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  session-host:
-    image: qq-farm-bot:latest
-    build: *app-build
-    command: ["node", "dist/session/host.js"]
+  updater:
+    image: ${UPDATER_IMAGE:-chenanmo/qq-farm-updater:latest}
+    container_name: qq-farm-updater
     restart: unless-stopped
+    depends_on:
+      host:
+        condition: service_started
+      app:
+        condition: service_started
     volumes:
-      - qq-farm-runtime:/app/runtime
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./:/app/host-stack:ro
+      - ./updater:/app/updater
     environment:
       - TZ=${TZ:-Asia/Shanghai}
-      - FARM_HOST_DATA_DIR=/app/runtime/session-host-data
-      - FARM_RUNTIME_DIR=/app/runtime
-      - FARM_SESSION_SOCKET=/app/runtime/session-host.sock
-    healthcheck:
-      test: ["CMD", "node", "-e", "require('./dist/session/ipc').SessionClient.open('control').then(c => c.close()).catch(() => process.exit(1))"]
-      interval: 5s
-      timeout: 4s
-      retries: 5
-
-volumes:
-  qq-farm-runtime:
-    name: qq-farm-runtime
-  qq-farm-data:
-    name: qq-farm-data
-  qq-farm-logs:
-    name: qq-farm-logs
+      - FARM_UPDATER_STATE_DIR=/app/updater
+      - APP_IMAGE=${APP_IMAGE:-chenanmo/qq-farm-app:latest}
+      - HOST_IMAGE=${HOST_IMAGE:-chenanmo/qq-farm-host:latest}
+      - APP_SERVICE=app
+      - HOST_SERVICE=host
+      - APP_CONTAINER=qq-farm-app
+      - HOST_CONTAINER=qq-farm-host
+      - UPDATE_CHECK_INTERVAL_MS=${UPDATE_CHECK_INTERVAL_MS:-600000}
+      - UPDATE_INITIAL_DELAY_MS=${UPDATE_INITIAL_DELAY_MS:-15000}
+      - UPDATE_HEALTH_TIMEOUT_MS=${UPDATE_HEALTH_TIMEOUT_MS:-90000}
+      - AUTO_UPDATE_APP=${AUTO_UPDATE_APP:-true}
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

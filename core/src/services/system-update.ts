@@ -183,7 +183,7 @@ function createSystemUpdateService(options: SystemUpdateServiceOptions = {}) {
                 mode: 'docker' as const,
                 repoRoot: null,
                 gitSupported: false,
-                unsupportedReason: '当前运行在 Docker 容器中，请重建镜像或执行 docker compose up -d --build --no-deps qq-farm-bot 更新。',
+                unsupportedReason: '当前运行在 Docker 容器中，请通过 updater 容器自动更新 app 镜像；host 镜像更新需要在前端确认后重建。',
                 applySupported: false,
                 applyUnsupportedReason: 'Docker 容器请通过镜像重建更新，不支持容器内自更新。',
             };

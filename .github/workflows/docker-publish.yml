@@ -1,0 +1,123 @@
+name: Build and push Docker images
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      force_host:
+        description: 'Force rebuild host image'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: docker.io
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare image metadata
+        id: meta
+        env:
+          DOCKERHUB_NAMESPACE: ${{ vars.DOCKERHUB_NAMESPACE }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+          NS="${DOCKERHUB_NAMESPACE:-$DOCKERHUB_USERNAME}"
+          NS="$(printf '%s' "$NS" | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$NS" ]; then
+            echo "DOCKERHUB_NAMESPACE variable or DOCKERHUB_USERNAME secret is required" >&2
+            exit 1
+          fi
+          FP="$(node tools/host-fingerprint.cjs)"
+          IPC="$(sed -n 's/.*SESSION_IPC_VERSION = \([0-9][0-9]*\).*/\1/p' packages/session-contract/src/constants.ts | head -n 1)"
+          TSDK="$(sed -n "s/.*const TSDK_VERSION = '\([^']*\)'.*/\1/p" core/src/utils/tsdk-runtime.ts | head -n 1)"
+          echo "namespace=$NS" >> "$GITHUB_OUTPUT"
+          echo "host_fp=$FP" >> "$GITHUB_OUTPUT"
+          echo "ipc=$IPC" >> "$GITHUB_OUTPUT"
+          echo "tsdk=$TSDK" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Check whether host image changed
+        id: host
+        run: |
+          set -euo pipefail
+          IMAGE="${{ steps.meta.outputs.namespace }}/qq-farm-host"
+          PREV="$(docker pull "$IMAGE:latest" >/dev/null 2>&1 && docker image inspect "$IMAGE:latest" --format '{{index .Config.Labels "farm.host.fingerprint"}}' || true)"
+          if [ "${{ inputs.force_host }}" = "true" ] || [ "$PREV" != "${{ steps.meta.outputs.host_fp }}" ]; then
+            echo "needed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "needed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build and push app image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: core/Dockerfile
+          target: app
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.namespace }}/qq-farm-app:latest
+            ${{ steps.meta.outputs.namespace }}/qq-farm-app:sha-${{ steps.meta.outputs.short_sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            farm.component=app
+            farm.session.ipc.version=${{ steps.meta.outputs.ipc }}
+            farm.tsdk.version=${{ steps.meta.outputs.tsdk }}
+          cache-from: type=gha,scope=qq-farm-app
+          cache-to: type=gha,mode=max,scope=qq-farm-app
+
+      - name: Build and push host image
+        if: steps.host.outputs.needed == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: core/Dockerfile
+          target: host
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.namespace }}/qq-farm-host:latest
+            ${{ steps.meta.outputs.namespace }}/qq-farm-host:sha-${{ steps.meta.outputs.short_sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            farm.component=host
+            farm.session.ipc.version=${{ steps.meta.outputs.ipc }}
+            farm.host.fingerprint=${{ steps.meta.outputs.host_fp }}
+            farm.tsdk.version=${{ steps.meta.outputs.tsdk }}
+          cache-from: type=gha,scope=qq-farm-host
+          cache-to: type=gha,mode=max,scope=qq-farm-host
+
+      - name: Build and push updater image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: core/Dockerfile
+          target: updater
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.namespace }}/qq-farm-updater:latest
+            ${{ steps.meta.outputs.namespace }}/qq-farm-updater:sha-${{ steps.meta.outputs.short_sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            farm.component=updater
+          cache-from: type=gha,scope=qq-farm-updater
+          cache-to: type=gha,mode=max,scope=qq-farm-updater
