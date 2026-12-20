@@ -10,8 +10,8 @@ let forcedInfoReply = null;
 let infoReplyQueue = [];
 let adMock = null;
 const originalSend = network.sendMsgAsync;
-network.sendMsgAsync = async (service, method, body) => {
-    captured.push({ service, method, body: Buffer.from(body) });
+network.sendMsgAsync = async (service, method, body, options) => {
+    captured.push({ service, method, body: Buffer.from(body), options });
     if (method === 'RefreshShopInfo') {
         if (infoReplyQueue.length) return { body: Buffer.from(infoReplyQueue.shift(), 'hex') };
         if (forcedInfoReply) return { body: Buffer.from(forcedInfoReply, 'hex') };
@@ -198,6 +198,63 @@ test('看广告刷新：1004019 映射为本周期次数已用完', async () => 
         adMock = null;
         infoReplyQueue = [];
     }
+});
+
+test('看广告刷新：1044006 映射为广告不可用并标记为预期错误', async () => {
+    await loadProto();
+    captured.length = 0;
+    infoReplyQueue = [REFRESH_INFO_REPLY_HEX];
+    adMock = {
+        requestAd: async () => { throw Object.assign(new Error('广告未观看完成'), { code: 1044006 }); },
+        reportAd: async () => assert.fail('RequestAd 失败不应继续 ReportAd'),
+    };
+    try {
+        await assert.rejects(() => rareShop.refreshWithAd({ timeoutMs: 50, pollIntervalMs: 10 }), (error) => {
+            assert.equal(error.code, 'RARE_SHOP_AD_UNAVAILABLE');
+            assert.match(error.message, /广告未观看完成/);
+            return true;
+        });
+        const requestAdCall = captured.find(item => item.method === 'RequestAd');
+        assert.ok(requestAdCall?.options?.expectedErrorCodes?.includes(1044006), '1044006 应走 expectedErrorCodes 避免网关 warn');
+    } finally {
+        adMock = null;
+        infoReplyQueue = [];
+    }
+});
+
+test('广告不可用后本周期不再重试，自动购买照常执行', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const { getSystemDateKey } = require('../dist/utils/utils');
+    const filePath = path.join(os.tmpdir(), `rare-shop-ad-unavailable-${process.pid}-${Date.now()}.json`);
+    const dateKey = getSystemDateKey();
+    fs.rmSync(filePath, { force: true });
+    const nextRefreshTime = 1797608400;
+    const shop = {
+        nextRefreshTime,
+        goods: [
+            { index: 1, remaining: 1, totalLimit: 1, reward: { id: 21353, name: '紫薇种子' }, price: { id: 1001, name: '金币', count: 100, balance: 1000 }, available: true, affordable: true },
+        ],
+    };
+    let refreshCalls = 0;
+    const common = {
+        automation: { rare_shop_auto_refresh: true, rare_shop_allow_gold: true, rare_shop_allow_diamond: false },
+        accountId: 'test',
+        filePath,
+        getShop: async () => shop,
+        refresh: async () => {
+            refreshCalls++;
+            throw Object.assign(new Error('广告未观看完成，自动刷新暂不可用'), { code: 'RARE_SHOP_AD_UNAVAILABLE' });
+        },
+        buy: async () => ({ purchase: { reward: { name: '种子', count: 1 } } }),
+    };
+
+    await rareAuto.checkRareShopTick(common);
+    await rareAuto.checkRareShopTick({ ...common, buy: async () => { throw new Error('已售罄'); } });
+    assert.equal(refreshCalls, 1, '广告不可用后同一轮次只尝试一次');
+    const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    assert.equal(saved.test.refreshed, true, '不可用状态应落盘，避免 30 分钟轮询反复重试');
+    fs.rmSync(filePath, { force: true });
 });
 
 test('本周期次数已用完不再重试，自动购买照常执行', async () => {

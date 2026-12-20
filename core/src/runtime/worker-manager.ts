@@ -83,6 +83,7 @@ function createWorkerManager(options: WorkerManagerOptions) {
         const workerOptions: any = {
             workerData: {
                 accountId: String(account.id || ''),
+                accountName: String(account.name || ''),
                 channel: 'thread',
             },
         };
@@ -101,12 +102,12 @@ function createWorkerManager(options: WorkerManagerOptions) {
             return fork(mainEntryPath, [], {
                 execPath: processRef.execPath,
                 stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
-                env: { ...processRef.env, FARM_WORKER: '1', FARM_ACCOUNT_ID: String(account.id || '') },
+                env: { ...processRef.env, FARM_WORKER: '1', FARM_ACCOUNT_ID: String(account.id || ''), FARM_ACCOUNT_NAME: String(account.name || '') },
             });
         }
         const forkOptions: any = {
             stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
-            env: { ...processRef.env, FARM_ACCOUNT_ID: String(account.id || '') },
+            env: { ...processRef.env, FARM_ACCOUNT_ID: String(account.id || ''), FARM_ACCOUNT_NAME: String(account.name || '') },
         };
         if (workerScriptPath.endsWith('.ts')) {
             forkOptions.execArgv = ['--require', 'tsx/cjs'];

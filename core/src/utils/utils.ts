@@ -118,8 +118,11 @@ let logHook: LogHook | null = null;
 function setLogHook(hook: LogHook): void { logHook = hook; }
 
 function normalizeMeta(meta: any): Record<string, any> {
-    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return {};
-    return sanitizeMeta(meta);
+    const safe = (meta && typeof meta === 'object' && !Array.isArray(meta)) ? sanitizeMeta(meta) : {};
+    // worker 线程/子进程只带账号环境信息，给所有日志补上归属，方便排查多账号问题。
+    if (!safe.accountId && process.env.FARM_ACCOUNT_ID) safe.accountId = String(process.env.FARM_ACCOUNT_ID);
+    if (!safe.accountName && process.env.FARM_ACCOUNT_NAME) safe.accountName = String(process.env.FARM_ACCOUNT_NAME);
+    return safe;
 }
 
 function resolveModuleTag(moduleName: string): string {

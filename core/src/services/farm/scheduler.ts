@@ -756,7 +756,8 @@ async function checkFertilizerBuyOnce(): Promise<void> {
             normalThresholdHours: getFertilizerBuyNormalThresholdHours(),
         };
 
-        await checkAndBuyFertilizerBoth(options);
+        // 自动购买化肥是低频检查，降为 background 班次，空闲时才占用业务槽位。
+        await runWithRequestClass('background', () => checkAndBuyFertilizerBoth(options));
     } catch (e: any) {
         logWarn('农场', `化肥自动购买检测失败: ${e.message}`, {
             module: 'farm',

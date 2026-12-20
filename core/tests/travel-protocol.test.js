@@ -11,13 +11,16 @@ const hex = (value) => Buffer.from(String(value || ''), 'hex');
 
 const TYPE_NAMES = [
     'TravelData',
+    'GetTravelInfoRequest',
     'GetTravelInfoReply',
     'GetTravelRedDotReply',
+    'ClaimInitialItemRequest',
     'ClaimInitialItemReply',
     'GetMapRequest',
     'GetMapReply',
     'GetDiariesRequest',
     'GetDiariesReply',
+    'ListSentInvitesRequest',
     'ListSentInvitesReply',
     'ListReceivedInvitesReply',
     'PlaceItemRequest',
@@ -580,6 +583,57 @@ test('邀请列表撞网关繁忙（1000032）要退避重试，仍失败才标 
     assert.equal(fatal.sent.filter(item => item.method === 'ListSentInvites').length, 1);
 });
 
+test('邀请列表走短 TTL 缓存：窗口内不重复发 RPC，降级结果不进缓存', async () => {
+    // 2026-12-19 实测（同一账号，固定间隔连打 GET /api/activity-center/travel/invites）：
+    //   间隔 10s/7s/5s → 每次 104~270ms；间隔 4s → 963ms~2.7s；
+    //   间隔 3s → 2.6s；间隔 2s → 2.6s 与 5.9s 交替。
+    // 结论：ListSentInvites 对同账号有约 5 秒冷却窗口，窗口内发请求必回
+    // code=1000032，旧退避阶梯把耗时拉到 2.6s / 5.9s。
+    // 这里用 TTL(6s) > 冷却窗口(5s) 的缓存：真正发出去的 RPC 必然落在窗口外，
+    // 窗口内的重复读（面板反复切分区、自动化与面板抢同一次读）直接命中缓存。
+    const types = await loadTypes();
+    const body = Buffer.from(types.TravelListSentInvitesReply.encode(
+        types.TravelListSentInvitesReply.fromObject({
+            invites: [{ friend: { uid: 1256214995, nickname: '梦玩c' }, state: 1 }],
+        }),
+    ).finish()).toString('hex');
+    const withReceived = { ...replies, GetTravelInfo: fixture.replies.GetTravelInfo, ListSentInvites: body, ListReceivedInvites: '' };
+
+    // 1) TTL 内第二次读命中缓存：不再发 ListSentInvites
+    const cached = buildHarness(types, withReceived);
+    const first = await cached.service.getTravelInvites();
+    const second = await cached.service.getTravelInvites();
+    assert.equal(first.sent.length, 1, '第一次要读到好友');
+    assert.equal(second.sent.length, 1, '缓存命中也要有好友');
+    assert.equal(second.degraded, false);
+    assert.equal(
+        cached.sent.filter(item => item.method === 'ListSentInvites').length, 1,
+        'TTL 内的第二次读不该再发 ListSentInvites',
+    );
+
+    // 2) TTL=0 关掉缓存：每次读都发 RPC（锁住「可关闭」这个口子）
+    const noCache = buildHarness(types, withReceived, {}, { invitesCacheTtlMs: 0 });
+    await noCache.service.getTravelInvites();
+    await noCache.service.getTravelInvites();
+    assert.equal(
+        noCache.sent.filter(item => item.method === 'ListSentInvites').length, 2,
+        '关掉缓存后每次读都要发 RPC',
+    );
+
+    // 3) 降级结果不进缓存：空名单一旦被缓存，「好友消失」会扩散到 TTL 内的后续读取
+    const busy = { code: 1000032, message: '网络繁忙，请稍候再试。' };
+    const down = buildHarness(types, withReceived, { ListSentInvites: [busy, busy, busy, busy] });
+    const degraded = await down.service.getTravelInvites();
+    assert.equal(degraded.degraded, true, '一直繁忙要标 degraded');
+    assert.equal(degraded.sent.length, 0, '降级时名单读不到，是空的');
+    const after = await down.service.getTravelInvites();
+    assert.equal(after.sent.length, 1, '降级结果没进缓存，下一次读重新拿到了名单');
+    assert.ok(
+        down.sent.filter(item => item.method === 'ListSentInvites').length > 3,
+        '降级之后要重新发 RPC，不能把空名单缓存住',
+    );
+});
+
 test('好友状态：state 4 = 疲劳中，排在可邀请/已同行/旅行中之后', async () => {
     // 2026-12-11「疲劳中.har」实测：1006806548 的状态从 1 变成 4，界面按钮变灰「疲劳中」。
     // 客户端没有状态码枚举表，这里锁住我们的排序与透传行为。
@@ -876,33 +930,78 @@ test('同游邀请窗口：第 2 次出发（status=2）且出发未超 1 小时
     assert.equal((await stale.service.getTravelActivity(undefined)).invites.inviteOpen, false, '超时窗口关闭');
 });
 
-test('SendInvite 回 status=3/4 时回读邀请列表核实，不凭单字段判死', async () => {
+test('SendInvite 以 invite_code/expire_minutes 为受理凭据，status 是行程序号不能当成功标志', async () => {
+    const types = await loadTypes();
+    const SendReply = types.TravelSendInviteReply;
+    const sendHex = ({ status = 0, expireMinutes = 0, code = '' } = {}) => Buffer.from(SendReply.encode(SendReply.fromObject({
+        status, expire_minutes: expireMinutes, invite_code: code,
+    })).finish()).toString('hex');
+
+    // 2026-12-19 线上样本：status=57 是「第 57 趟行程」，带 invite_code → 邀请成立。
+    // 旧实现按 `status !== 1` 判失败，于是第 2 趟之后每一次正常邀请都被误报成失败。
+    const ok = buildHarness(types, {
+        ...replies,
+        SendInvite: sendHex({ status: 57, expireMinutes: 30, code: '8fa0d807-5a6a-4d1d-96e5-396dd3e65950' }),
+    });
+    const result = await ok.service.sendTravelInvite('acc1', '1006806548');
+    assert.equal(result.status, 57, 'status 原样透出，只作参考值');
+    assert.equal(result.inviteCode, '8fa0d807-5a6a-4d1d-96e5-396dd3e65950');
+    assert.equal(result.expireMinutes, 30);
+    assert.equal(
+        ok.sent.filter(item => item.method === 'ListSentInvites').length, 0,
+        '有受理凭据就不该回读名单（回读必撞同账号 5s 冷却窗口）',
+    );
+
+    // 只有 expire_minutes、没有 invite_code，同样算受理凭据
+    const expOnly = buildHarness(types, { ...replies, SendInvite: sendHex({ status: 12, expireMinutes: 30 }) });
+    const r2 = await expOnly.service.sendTravelInvite('acc1', '1006806548');
+    assert.equal(r2.expireMinutes, 30);
+    assert.equal(expOnly.sent.filter(item => item.method === 'ListSentInvites').length, 0);
+});
+
+test('SendInvite 回包无凭据时回读邀请列表核实：pending / 结伴 / 真失败', async () => {
     const types = await loadTypes();
     const SendReply = types.TravelSendInviteReply;
     const ListReply = types.TravelListSentInvitesReply;
-    const sendHex = (status) => Buffer.from(SendReply.encode(SendReply.fromObject({ status, expire_minutes: 30 })).finish()).toString('hex');
+    const sendHex = (status) => Buffer.from(SendReply.encode(SendReply.fromObject({ status })).finish()).toString('hex');
     const sentHex = ({ state = 1, pending = 0 } = {}) => Buffer.from(ListReply.encode(ListReply.fromObject({
         invites: [{ friend: { uid: '1006806548', nickname: '风筝有风' }, state, pending }],
         total: 1,
     })).finish()).toString('hex');
 
-    // status=4 且列表带「待响应」标记（field 2=1）、state 仍是 1 → 邀请实际已发出，放行
+    // 无凭据 + 名单带「待响应」标记（field 2=1）、state 仍是 1 → 邀请实际已发出，放行
     // 依据：抓包里 SendInvite 成功后该行新增 field 2=1，state 不变；state 不能当待响应判据。
     const pendingHarness = buildHarness(types, { ...replies, SendInvite: sendHex(4), ListSentInvites: sentHex({ state: 1, pending: 1 }) });
     const result = await pendingHarness.service.sendTravelInvite('acc1', '1006806548');
     assert.equal(result.status, 4);
     assert.match(result.note, /等待好友响应/);
 
-    // status=3 且列表显示已结伴（state=6）→ 已是搭子，放行但提示无需重复邀请
+    // 无凭据 + 名单显示已结伴（state=6）→ 已是搭子，放行但提示无需重复邀请
     const mateHarness = buildHarness(types, { ...replies, SendInvite: sendHex(3), ListSentInvites: sentHex({ state: 6 }) });
     const mate = await mateHarness.service.sendTravelInvite('acc1', '1006806548');
     assert.match(mate.note, /结伴好友/);
 
-    // status=4 且列表既无待响应也没结伴（state=1, pending=0）→ 真失败，报错带上好友状态便于定位
+    // 无凭据 + 名单既无待响应也没结伴（state=1, pending=0）→ 真失败，报错带上好友状态便于定位
     const bad = buildHarness(types, { ...replies, SendInvite: sendHex(4), ListSentInvites: sentHex({ state: 1 }) });
     await assert.rejects(
         () => bad.service.sendTravelInvite('acc1', '1006806548'),
-        err => /status=4/.test(err.message) && /状态 1/.test(err.message),
+        err => /邀请未被服务端接受/.test(err.message) && /状态 1/.test(err.message),
+    );
+});
+
+test('SendInvite 无凭据且回读撞 1000032 冷却窗口：报「无法确认」，不能报「被拒绝」', async () => {
+    const types = await loadTypes();
+    const SendReply = types.TravelSendInviteReply;
+    const sendHex = Buffer.from(SendReply.encode(SendReply.fromObject({ status: 57 })).finish()).toString('hex');
+    const harness = buildHarness(
+        types,
+        { ...replies, SendInvite: sendHex },
+        { ListSentInvites: { code: 1000032, message: '网络繁忙' } },
+    );
+    await assert.rejects(
+        () => harness.service.sendTravelInvite('acc1', '1006806548'),
+        err => /无法确认/.test(err.message) && !/被服务端接受/.test(err.message),
+        '读不到名单 ≠ 服务端拒绝了邀请，两者不能混为一谈',
     );
 });
 

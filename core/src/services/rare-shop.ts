@@ -24,6 +24,8 @@ const RARE_SHOP_ID = 8;
 const AD_UNIT_ID = 10002;
 const AD_SCENE = 1;
 const AD_PERIOD_USED_CODE = 1004019;
+const AD_NOT_WATCHED_CODE = 1044006;
+const AD_EXPECTED_ERROR_CODES = [AD_PERIOD_USED_CODE, AD_NOT_WATCHED_CODE];
 const AD_REFRESH_POLL_INTERVAL_MS = 500;
 const AD_REFRESH_TIMEOUT_MS = 12_000;
 const BUY_SOURCE = 1;
@@ -82,8 +84,13 @@ async function getShopInfo(): Promise<any> {
 }
 
 function mapAdError(error: any): never {
-    if (Number(error?.code) === AD_PERIOD_USED_CODE) {
+    const code = Number(error?.code);
+    const text = String(error?.message || error || '');
+    if (code === AD_PERIOD_USED_CODE) {
         throw businessError('RARE_SHOP_AD_PERIOD_USED', '本周期看广告刷新次数已用完，下一轮货架刷新后再试');
+    }
+    if (code === AD_NOT_WATCHED_CODE || /广告未观看完成|广告未完成/.test(text)) {
+        throw businessError('RARE_SHOP_AD_UNAVAILABLE', '广告未观看完成，自动刷新暂不可用');
     }
     throw error;
 }
@@ -95,7 +102,7 @@ async function requestAd(): Promise<{ token: string; extra: string; adUnit: stri
     })).finish();
     let replyBody: Buffer;
     try {
-        ({ body: replyBody } = await sendMsgAsync(IAA_SERVICE, 'RequestAd', body));
+        ({ body: replyBody } = await sendMsgAsync(IAA_SERVICE, 'RequestAd', body, { expectedErrorCodes: AD_EXPECTED_ERROR_CODES }));
     } catch (error: any) {
         mapAdError(error);
     }
@@ -116,7 +123,7 @@ async function reportAd(token: string, result = 0): Promise<{ success: boolean }
     })).finish();
     let replyBody: Buffer;
     try {
-        ({ body: replyBody } = await sendMsgAsync(IAA_SERVICE, 'ReportAd', body));
+        ({ body: replyBody } = await sendMsgAsync(IAA_SERVICE, 'ReportAd', body, { expectedErrorCodes: AD_EXPECTED_ERROR_CODES }));
     } catch (error: any) {
         mapAdError(error);
     }

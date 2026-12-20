@@ -29,6 +29,13 @@ const TRAVEL_SERVICE = 'gamepb.travelpb.TravelService';
 const DOG_SERVICE = 'gamepb.dogpb.DogService';
 /** 明信片卡册（赠送/索要额度、好友持卡、碎片解锁），见 cardbookpb.proto */
 const CARD_BOOK_SERVICE = 'gamepb.cardbookpb.CardBookService';
+/**
+ * 旅行面板一轮读请求的最大并发数。
+ *
+ * 网关给业务流量总共只留 MAX_BUSINESS_IN_FLIGHT = 3 个在途槽位（utils/request-priority.ts），
+ * 这里保持同样上限，让旅行面板的读请求不会被挤到队列里排到超时。
+ */
+const TRAVEL_READ_BATCH_SIZE = 1;
 
 /** 活动窗口：抓包实测 begin=1796954400 / end=1799510399，与界面文案 2026-12-11 ~ 2027-01-09 一致。 */
 const ACTIVITY_BEGIN = 1796954400;
@@ -76,6 +83,26 @@ const INVITE_WINDOW_SEC = 3600;
  * 拉长到 4 次尝试（含 3200ms 末档），避开自动化一轮里连续 RPC 后的限流峰值。
  */
 const INVITES_RETRY_DELAYS = [0, 800, 1600, 3200];
+
+/**
+ * 邀请列表的服务端冷却窗口与本地缓存 TTL。
+ *
+ * 2026-12-19 实测（同一账号，间隔固定连打，测 GET /api/activity-center/travel/invites）：
+ *   间隔 10s → 每次 110~180ms；间隔 7s → 110~270ms；间隔 5s → 104~178ms；
+ *   间隔 4s → 963ms~2.7s；间隔 3s → 2.6s；间隔 2s → 2.6s / 5.9s 交替。
+ * 结论：ListSentInvites 对**同账号**有约 5 秒的冷却窗口，窗口内发请求必回
+ * `code=1000032 网络繁忙`，当前退避阶梯会把总耗时拉到 2.6s 甚至 5.9s。
+ *
+ * 把冷却窗口当成「两次读之间至少要隔 5 秒」来用：
+ *   - 缓存 TTL 取 6 秒（> 冷却窗口），于是**每一次真正发出去的 RPC 都必然落在冷却窗口之外**，
+ *     读到的永远是 120ms 级别的秒回；
+ *   - 窗口内的重复读（面板反复切分区、自动化与面板抢同一次读）直接命中缓存，不再发 RPC，
+ *     也就不会把服务端推进惩罚状态。
+ *
+ * TTL 取 6s 而非更长：同游邀请是分钟级时效的业务（INVITE_WINDOW_SEC = 3600），
+ * 6 秒内的陈旧不影响「谁能被邀请」判断；发/接受邀请后立刻作废缓存。
+ */
+const INVITES_CACHE_TTL_MS = 6000;
 
 /** 邀请列表降级告警节流：网关限流会连续多轮触发，5 分钟内只记一条。 */
 const INVITES_DEGRADED_LOG_GAP_MS = 5 * 60 * 1000;
@@ -324,13 +351,16 @@ function createTravelService(deps: any) {
         return out;
     }
 
-    async function rpc(method: string, typeName: string, replyName: string, input: any = {}, tolerantDecode = false, suppressBusyWarn = false): Promise<any> {
+    async function rpc(method: string, typeName: string, replyName: string, input: any = {}, tolerantDecode = false, suppressBusyWarn = false, extraExpectedCodes: number[] = []): Promise<any> {
         const type = types[typeName];
         if (!type) fail(`协议类型缺失: ${typeName}`, 'TRAVEL_PROTO_MISSING');
         const request = type.encode(type.fromObject(input)).finish();
         // 1000032 是网关限流，readInvites 会自己退避重试；让网关别把每次尝试都打成 warn，
         // 否则界面明明正常，日志却满屏「网络繁忙」。最终仍失败时由 readInvites 汇总一条。
-        const options = suppressBusyWarn ? { expectedErrorCodes: [1000032] } : undefined;
+        const expectedErrorCodes = new Set<number>();
+        if (suppressBusyWarn) expectedErrorCodes.add(1000032);
+        for (const code of extraExpectedCodes) expectedErrorCodes.add(Number(code));
+        const options = expectedErrorCodes.size ? { expectedErrorCodes: [...expectedErrorCodes] } : undefined;
         const { body, meta } = await sendMsgAsync(TRAVEL_SERVICE, method, Buffer.from(request), options);
         const errorCode = Number(meta?.error_code ?? 0);
         if (errorCode !== 0) {
@@ -831,12 +861,39 @@ function createTravelService(deps: any) {
     }
 
     async function readInfo() {
-        const reply = await rpc('GetTravelInfo', 'TravelGetTravelInfoReply', 'TravelGetTravelInfoReply');
+        /**
+         * 请求必须是空消息（0 字节）。
+         *
+         * 协议表（travelpb.proto 顶部抓包记录）写明 GetTravelInfo 的签名是「空 -> {1: TravelData}」，
+         * 抓包里请求体就是 0 字节。旧实现没有 GetTravelInfoRequest 类型，
+         * 直接拿回包类型 GetTravelInfoReply 来编码请求，于是发出去的是
+         * field 1 = TravelData{}（空嵌套 message，编码后 0x0A 0x00 两字节）。
+         * 服务端解析这个非法请求后不返回错误码、也不回包，表现为请求一直挂着直到超时：
+         * 日志里 GetTravelInfo 累计 67 次「发出后无回包」，且从没有过一次成功记录，
+         * 旅行面板因此卡在「活动服务响应超时」进不去。
+         * 同一批接口里 GetMap 用的是正确的空请求类型 GetMapRequest，所以它能秒回。
+         */
+        const reply = await rpc('GetTravelInfo', 'TravelGetTravelInfoRequest', 'TravelGetTravelInfoReply');
         const data = plainReply(reply);
         if (!data) fail('服务端未返回旅行状态');
         // 服务端给出「已领」特征时记下结算单，后续回包丢标记也不会再判待领。
         noteSettleState(data);
         return data;
+    }
+
+    /**
+     * 邀请列表缓存。
+     *
+     * travelService 是模块级单例，但每个账号跑在独立的 worker 线程里（各自一份模块实例），
+     * 所以这份缓存天然是**按账号隔离**的，不需要再拼账号键。
+     */
+    let invitesCache: { at: number; value: { sent: any[]; received: any[]; degraded: boolean } } | null = null;
+    /** 同一时刻只允许一个邀请列表请求在途：并发读会把服务端推进惩罚状态。 */
+    let invitesInFlight: Promise<{ sent: any[]; received: any[]; degraded: boolean }> | null = null;
+
+    /** 发/接受邀请后名单变了，立刻作废缓存，让下一次读拿到权威结果。 */
+    function invalidateInvitesCache(): void {
+        invitesCache = null;
     }
 
     async function readInvites() {
@@ -847,7 +904,40 @@ function createTravelService(deps: any) {
      * `code=1000032 网络繁忙，请稍候再试。`，面板就显示「好友 0」，
      * 隔两秒手工刷新又全回来 —— 网关对同一账号紧邻请求限流。
      * 更糟的是旧实现用 Promise.allSettled 把失败静默当成空数组，界面就成了「好友消失」。
+     *
+     * 2026-12-19 复测：ListSentInvites 对同账号有约 5 秒冷却窗口，
+     * 窗口内发请求必回 1000032，退避阶梯会把总耗时拉到 2.6s 甚至 5.9s。
+     * 所以这里先走缓存（TTL 见 INVITES_CACHE_TTL_MS）：只有缓存不在时才真正发 RPC，
+     * 而 TTL(6s) > 冷却窗口(5s) ⇒ 发出去的 RPC 必然落在窗口之外，读到的都是秒回。
      */
+        const ttl = Number.isFinite(deps?.invitesCacheTtlMs) ? Number(deps.invitesCacheTtlMs) : INVITES_CACHE_TTL_MS;
+        if (ttl > 0 && invitesCache && Date.now() - invitesCache.at < ttl) {
+            // 命中缓存：仍在服务端冷却窗口内，别再发 RPC。
+            for (const row of invitesCache.value.sent) rememberFriendName(row.uid, row.nickname);
+            for (const row of invitesCache.value.received) rememberFriendName(row.uid, row.nickname);
+            return {
+                sent: invitesCache.value.sent.slice(),
+                received: invitesCache.value.received.slice(),
+                degraded: invitesCache.value.degraded,
+            };
+        }
+        // 已有请求在途就复用它，不要并排再发一次。
+        if (invitesInFlight) return invitesInFlight;
+        const task = fetchInvites();
+        invitesInFlight = task;
+        try {
+            const value = await task;
+            // 降级结果（名单没读到）不进缓存：它本身就是空名单，
+            // 缓存下来会把「好友消失」扩散到 TTL 内的后续读取。原语义是
+            // 「前端保留上一次名单」，所以宁可下次重试也不要缓存空名单。
+            if (!value.degraded) invitesCache = { at: Date.now(), value };
+            return value;
+        } finally {
+            invitesInFlight = null;
+        }
+    }
+
+    async function fetchInvites() {
         const request = async (method: string, type: string) => {
             let lastError: any = null;
             // 测试可注入 delays=[0,0,0,0] 免等待；生产走 800 / 1600 / 3200ms 退避。
@@ -906,21 +996,79 @@ function createTravelService(deps: any) {
     async function buildTravelActivity(section: 'all' | 'trip' | 'memory') {
         const needTrip = section !== 'memory';
         const needMemory = section !== 'trip';
-        const collectionsLive = needMemory
+        /**
+         * 文创藏品实时状态（CollectionService.GetCollections）。
+         *
+         * 2026-12-19 排障定位：这段原本是在 Promise.all 之前就把请求发出去的
+         * （096a7261「完善牧场培育、装扮与闪耀图鉴」引入，2026-12-18 22:16）。
+         * 后果是 memory / full 分区必然有**两个读请求同时在途**：
+         * 先发的 GetCollections，和 batch 里第一个 travel 请求（GetTravelInfo）。
+         * 实测同一时刻两条都挂了 18 秒、互相都收不到回包，而同窗口连接回包 14 个
+         * （连接本身是活的）；trip 分区因为 needMemory=false 不发这个请求，所以能秒回。
+         * 官方小程序没问题，是因为它按页面需要逐个发，不会同时挤两个。
+         *
+         * 现在改成放进下面的 batch 里串行执行，读请求严格一条一条来。
+         */
+        const readCollectionsLive = () => (needMemory
             ? require('../collections').getCollectionsSnapshot().catch((cause: any) => {
                 logWarn('活动', `文创藏品实时状态读取失败，回退背包计数：${cause?.message || cause}`, { module: 'activity-center' });
                 return null;
             })
-            : Promise.resolve(null);
-        const [data, bagItems, guardDogId, cardQuota, diaries, bookOwned, travelMap, collectionSnapshot] = await Promise.all([
-            readInfo(),
-            readBagItems(),
-            needTrip ? readGuardDogId() : Promise.resolve(''),
-            needMemory ? readCardQuota() : Promise.resolve(null),
-            needMemory ? readDiaries() : Promise.resolve([]),
-            needMemory ? readCardBookOwned() : Promise.resolve({ owned: new Set<string>(), counts: new Map<string, number>(), fresh: new Set<string>(), claimed: new Set<number>() }),
-            needMemory ? getTravelMap() : Promise.resolve({ ok: true, cities: [] as any[] }),
-            collectionsLive,
+            : Promise.resolve(null));
+        /**
+         * 分批并发，而不是 Promise.all 一次全发。
+         *
+         * 网关（utils/request-priority.ts）给业务流量总共只留 MAX_BUSINESS_IN_FLIGHT = 3 个在途槽位，
+         * 且请求超时是「从入队那一刻」开始计的。旧实现一次 Promise.all 发 8 个读请求，
+         * 后 5 个只能排队，而每批前面的好友/农场后台任务也在抢这 3 个槽位，
+         * 于是旅行面板的请求在队列里排到 10 秒超时才轮到 —— 表现为「活动服务响应超时，进不去」。
+         * 实测对照（同一账号、间隔 5 秒）：
+         *   1 个并发（map）→ 0.08 秒成功
+         *   3 个并发（trip）→ 成功
+         *   7 个并发（memory）→ 10 秒超时
+         * 官方小程序正常，是因为它按页面需要逐个发，不会一次挤 7 个请求。
+         *
+         * 这里改成每批最多 3 个（卡在网关在途上限内），批次之间串行。
+         * 主状态（readInfo）失败仍然抛错，跟旧行为一致；
+         * 其余次要读项失败只降级成空值，不再让整个面板打不开。
+         */
+        type TravelReadTask<T> = { run: () => Promise<T>; fallback: T; required?: boolean };
+        const batch = async <T>(tasks: TravelReadTask<T>[]): Promise<T[]> => {
+            const results: T[] = [];
+            for (let i = 0; i < tasks.length; i += TRAVEL_READ_BATCH_SIZE) {
+                const slice = tasks.slice(i, i + TRAVEL_READ_BATCH_SIZE);
+                const settled = await Promise.all(slice.map(async (task) => {
+                    try {
+                        return { ok: true as const, value: await task.run() };
+                    } catch (cause: any) {
+                        return { ok: false as const, cause, task };
+                    }
+                }));
+                for (const item of settled) {
+                    if (item.ok) {
+                        results.push(item.value);
+                        continue;
+                    }
+                    if (item.task.required) throw item.cause;
+                    logWarn('活动', `旅行面板读取项失败，已降级：${item.cause?.message || item.cause}`, {
+                        module: 'activity-center', event: '宠物旅行面板', result: 'degraded',
+                    });
+                    results.push(item.task.fallback);
+                }
+            }
+            return results;
+        };
+        const EMPTY_BOOK: { owned: Set<string>; counts: Map<string, number>; fresh: Set<string>; claimed: Set<number> } =
+            { owned: new Set<string>(), counts: new Map<string, number>(), fresh: new Set<string>(), claimed: new Set<number>() };
+        const [data, bagItems, guardDogId, cardQuota, diaries, bookOwned, travelMap, collectionSnapshot] = await batch([
+            { run: () => readInfo(), fallback: null as any, required: true },
+            { run: () => readBagItems(), fallback: [] as any[] },
+            { run: needTrip ? () => readGuardDogId() : async () => '', fallback: '' },
+            { run: needMemory ? () => readCardQuota() : async () => null, fallback: null },
+            { run: needMemory ? () => readDiaries() : async () => [], fallback: [] as any[] },
+            { run: needMemory ? () => readCardBookOwned() : async () => EMPTY_BOOK, fallback: EMPTY_BOOK },
+            { run: needMemory ? () => getTravelMap() : async () => ({ ok: true, cities: [] as any[] }), fallback: { ok: true, cities: [] as any[] } },
+            { run: () => readCollectionsLive(), fallback: null as any },
         ]);
         const liveCollections = new Map<string, any>();
         for (const series of collectionSnapshot?.series || []) {
@@ -929,7 +1077,7 @@ function createTravelService(deps: any) {
             }
         }
         // 背包与卡册取并集：卡册是权威来源，背包对已落袋的道具再做一层兜底。
-        const owned = ownedCardIds(bagItems);
+        const owned: Set<string> = ownedCardIds(bagItems as any[]);
         for (const id of bookOwned.owned)
             owned.add(id);
         const counts = countById(bagItems);
@@ -945,7 +1093,7 @@ function createTravelService(deps: any) {
         const now = getServerTimeSec();
         const trip = tripDto(data);
         /** 日记里出现过的城市 + 服务端地图里到访过的城市 = 地图上要点亮的城 */
-        const visitedCities = new Set(diaries.map((row: any) => row.city).filter(Boolean));
+        const visitedCities = new Set<string>((diaries as any[]).map((row: any) => row.city).filter(Boolean));
         const visitCountById = new Map<string, number>();
         for (const row of travelMap.cities || []) {
             const name = String(cityById.get(str(row.id))?.name || '');
@@ -1215,7 +1363,7 @@ function createTravelService(deps: any) {
             companion_uid: companionUid || 0,
             companion_flag: companionUid ? 1 : 0,
             invite_code: companionUid ? inviteCode : '',
-        });
+        }, false, false, [1049003]);
         return serializeMutation(async () => {
             let reply: any;
             let autoSettled = false;
@@ -1259,14 +1407,39 @@ function createTravelService(deps: any) {
         });
     }
 
-    /** 回读已发邀请列表里某 uid 的行（SendInvite 异常回包时核实邀请是否实际已建立）。 */
-    async function findSentInvite(target: string): Promise<{ state: number, pending: boolean } | null> {
+    /**
+     * 回读已发邀请列表里某 uid 的行。
+     *
+     * 必须区分三种结果，不能一律返回 null：
+     *   found      —— 读到了，且名单里有这一行（带 state / pending）
+     *   absent     —— 读到了，但名单里没有这个人（服务端确实没记这条邀请）
+     *   unreadable —— 没读到（ListSentInvites 对同账号有约 5s 冷却窗口，会吃 1000032）
+     *
+     * 「读不到」和「读到且没有」是两回事：前者绝不能当成「邀请没发出去」，
+     * 否则正常邀请会被误报成失败（2026-12-19 那批 status=55/56/57 的假失败就是这么来的）。
+     */
+    async function findSentInvite(target: string): Promise<
+        { kind: 'found', row: { state: number, pending: boolean } }
+        | { kind: 'absent' }
+        | { kind: 'unreadable' }
+    > {
+        // 缓存还新鲜就直接用，避免再吃一次冷却窗口。
+        const cacheTtl = Number.isFinite(deps?.invitesCacheTtlMs) ? Number(deps.invitesCacheTtlMs) : INVITES_CACHE_TTL_MS;
+        if (cacheTtl > 0 && invitesCache && Date.now() - invitesCache.at < cacheTtl) {
+            const cached = (invitesCache.value.sent || []).find((item: any) => str(item?.uid) === target);
+            return cached
+                ? { kind: 'found', row: { state: num(cached.state) || 0, pending: cached.pending === true } }
+                : { kind: 'absent' };
+        }
         try {
-            const reply = await rpc('ListSentInvites', 'TravelListSentInvitesReply', 'TravelListSentInvitesReply');
+            const reply = await rpc('ListSentInvites', 'TravelListSentInvitesRequest', 'TravelListSentInvitesReply');
             const row = (reply?.invites || []).find((item: any) => str(item?.friend?.uid) === target);
-            return row ? { state: num(row.state) || 0, pending: num(row.pending) === 1 } : null;
+            return row
+                ? { kind: 'found', row: { state: num(row.state) || 0, pending: num(row.pending) === 1 } }
+                : { kind: 'absent' };
         } catch {
-            return null;
+            // 冷却窗口/网关限流：读不到，不是「没邀请成功」。
+            return { kind: 'unreadable' };
         }
     }
 
@@ -1277,35 +1450,42 @@ function createTravelService(deps: any) {
             const reply = await rpc('SendInvite', 'TravelSendInviteRequest', 'TravelSendInviteReply', {
                 uid: encodeUidVarint(target),
             });
+            // SendInviteReply.status 与 TravelData.status 同源，是**行程序号**（第 N 趟行程），不是状态枚举。
+            // 2026-12-19 实测：手动邀请回 status=57，同一时刻 trip.status=57、trip.invite_code 与回包
+            // invite_code 完全一致 —— 说明 status 只是「这是第几趟行程」的计数器。
+            // 所以 status 只能当参考值透出，任何 `status !== 1` 的判据都会在第 2 趟之后
+            // 把每一次正常邀请误判成失败（12-19 那批 status=55/56/57 的假失败就是这么来的）。
             const status = num(reply?.status);
-            // status=1 是唯一抓包确认的成功样本（{1:1, 2:30, 3:uuid}）。
-            // status=3/4 的语义没有实证，按 PlaceItem 的教训不能凭单一字段判死：
-            // 回读邀请列表，用「待响应标记 pending」或「已同行 state=6」核实邀请是否实际已建立。
-            if (status !== 1) {
-                const row = await findSentInvite(target);
-                if (row && row.pending) {
-                    return {
-                        status,
-                        expireMinutes: num(reply?.expire_minutes) || 0,
-                        inviteCode: String(reply?.invite_code || ''),
-                        note: '邀请已发出，等待好友响应',
-                    };
-                }
-                if (row && row.state === FRIEND_STATE.COMPANION) {
-                    return {
-                        status,
-                        expireMinutes: num(reply?.expire_minutes) || 0,
-                        inviteCode: String(reply?.invite_code || ''),
-                        note: '该好友已是你的结伴好友，本活动内无需重复邀请',
-                    };
-                }
-                fail(`邀请未被服务端接受（status=${status}${row ? `，好友当前状态 ${row.state}` : ''}）`, 'TRAVEL_REJECTED');
+            const expireMinutes = num(reply?.expire_minutes) || 0;
+            const inviteCode = String(reply?.invite_code || '');
+            // 名单变了（发出了一条邀请），作废缓存，让下一次读拿到权威结果。
+            invalidateInvitesCache();
+            // 受理凭据：回执里带 invite_code（与 TravelData.invite_code 同源）或 expire_minutes，
+            // 说明这条邀请真的建立了。抓包样本 {1:1, 2:30, 3:"<uuid>"} 与线上 {status:57, 30, uuid} 都是这一形态。
+            const accepted = Boolean(inviteCode) || expireMinutes > 0;
+            if (accepted) {
+                // 有凭据就直接放行，**不要**再回读名单：ListSentInvites 对同账号有约 5s 冷却窗口，
+                // 紧跟着 SendInvite 读几乎必吃 1000032，那次回读纯属自伤。
+                return { status, expireMinutes, inviteCode };
             }
-            return {
-                status,
-                expireMinutes: num(reply?.expire_minutes) || 0,
-                inviteCode: String(reply?.invite_code || ''),
-            };
+            // 走到这里说明回包没给任何凭据，才需要回读名单核实。
+            const probe = await findSentInvite(target);
+            if (probe.kind === 'found') {
+                const row = probe.row;
+                if (row.pending) {
+                    return { status, expireMinutes, inviteCode, note: '邀请已发出，等待好友响应' };
+                }
+                if (row.state === FRIEND_STATE.COMPANION) {
+                    return { status, expireMinutes, inviteCode, note: '该好友已是你的结伴好友，本活动内无需重复邀请' };
+                }
+                fail(`邀请未被服务端接受（好友当前状态 ${row.state}）`, 'TRAVEL_REJECTED');
+            }
+            if (probe.kind === 'absent') {
+                fail('邀请未被服务端接受（服务端未返回邀请凭据，名单中也没有该好友的记录）', 'TRAVEL_REJECTED');
+            }
+            // 读不到 ≠ 被拒绝：既没有凭据、又撞上冷却窗口，无法核实。
+            // 这类不能算「服务端拒绝了」，只报「无法确认」，让调用方稍后重试。
+            fail('无法确认邀请是否发出：服务端未返回邀请凭据，且回读邀请列表被网关限流，请稍后重试', 'TRAVEL_UNAVAILABLE');
         });
     }
 
@@ -1321,6 +1501,8 @@ function createTravelService(deps: any) {
             const typeName = 'TravelSendInviteRequest';
             const replyName = 'TravelSendInviteReply';
             const reply = await rpc(ACCEPT_INVITE_METHOD, typeName, replyName, { uid: encodeUidVarint(target) });
+            // 接受邀请后名单变了，作废缓存。
+            invalidateInvitesCache();
             return { method: ACCEPT_INVITE_METHOD, status: num(reply?.status) || 0, inviteCode: String(reply?.invite_code || '') };
         });
     }
@@ -1805,7 +1987,7 @@ function createTravelService(deps: any) {
         return serializeMutation(async () => {
             let reply: any;
             try {
-                reply = await rpc('ClaimInitialItem', 'TravelClaimInitialItemReply', 'TravelClaimInitialItemReply');
+                reply = await rpc('ClaimInitialItem', 'TravelClaimInitialItemRequest', 'TravelClaimInitialItemReply', {}, false, false, [1049017]);
             } catch (error: any) {
                 // 1049017「初始道具已领取」是幂等的终态，不是失败：
                 // 转成 alreadyClaimed 让自动化据此永久置位进程内标记，不再每轮重发这个空请求。

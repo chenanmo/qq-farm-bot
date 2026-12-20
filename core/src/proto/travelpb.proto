@@ -189,6 +189,8 @@ message TravelField1 {
     int64 exp = 2;
 }
 
+message GetTravelInfoRequest {}
+
 message GetTravelInfoReply {
     TravelData data = 1;
 }
@@ -217,6 +219,8 @@ message ClaimSettleRequest {}
 message ClaimSettleReply {
     TravelData data = 1;
 }
+
+message ClaimInitialItemRequest {}
 
 message ClaimInitialItemReply {
     TravelData data = 1;
@@ -303,6 +307,8 @@ message TravelInvite {
     int64 state = 5;   // 实测 1=可邀请 / 3=好友旅行中 / 6=已同行
 }
 
+message ListSentInvitesRequest {}
+
 message ListSentInvitesReply {
     repeated TravelInvite invites = 1;
     int64 total = 3;
@@ -353,6 +359,13 @@ message SendInviteRequest {
 }
 
 // 实测 42B：{1: 1, 2: 30, 3: "<uuid>"}
+//
+// ⚠️ status（field 1）是**行程序号**，不是状态枚举，和 TravelData.status 同源：
+//   2026-12-19 实测手动邀请回 {status: 57, expire_minutes: 30, invite_code: "<uuid>"}，
+//   同一时刻 trip.status = 57、trip.invite_code 与回包 invite_code 完全一致。
+//   抓包里的 {status: 1} 只是「第 1 趟行程」的巧合，第 2 趟之后 status 就不再是 1。
+//   → 判断邀请是否成立要看 **invite_code / expire_minutes**（受理凭据），
+//     任何 `status === 1` 或 `status !== 1` 的判据都会误判。
 message SendInviteReply {
     int64 status = 1;
     int64 expire_minutes = 2;

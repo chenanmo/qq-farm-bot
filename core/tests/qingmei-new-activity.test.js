@@ -271,3 +271,37 @@ test('服务端返回重复领取 1034014 时回包快照与后续查询都显�
     assert.equal(next.dailySeed.claimed, true);
     assert.equal(next.actions.claimSeed.enabled, false);
 });
+
+
+test('日种子查询 1034004 标记为预期错误并做负缓存，不再每次快照都请求', async () => {
+    const calls = [];
+    let mainReply = null;
+    const h = createHarness({
+        sendMsgAsync: async (service, method, body, options) => {
+            const payload = JSON.parse(body.toString('utf8'));
+            calls.push({ service, method, payload, options });
+            if (payload.activity_id === '2026121702') {
+                return { body: Buffer.from(JSON.stringify(mainReply || {})) };
+            }
+            // 模拟实网：2026121701 日种子查询返回 1034004。
+            throw Object.assign(new Error('Operate code=1034004 活动不存在或已结束'), { code: 1034004 });
+        },
+    });
+    mainReply = {
+        data: {
+            activity: { activity_id: '2026121702', field_21: '24', field_22: '1' },
+            qingmei_brew: {},
+        },
+    };
+
+    const first = await h.service.getCurrentQingMeiActivity();
+    assert.equal(first.dailySeed.claimed, false);
+    const dailyCall = calls.find(call => call.payload?.activity_id === '2026121701');
+    assert.ok(dailyCall, '首次缺少日种子数据时应查询一次');
+    assert.deepEqual(dailyCall.options?.expectedErrorCodes, [1034004], '1034004 应标记为预期错误，避免网关 warn 刷屏');
+
+    calls.length = 0;
+    const second = await h.service.getCurrentQingMeiActivity();
+    assert.equal(second.dailySeed.claimed, false);
+    assert.ok(!calls.some(call => call.payload?.activity_id === '2026121701'), '负缓存期内不应重复查询日种子活动');
+});

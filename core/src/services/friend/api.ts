@@ -252,7 +252,11 @@ export async function stealHarvest(friendGid: number, landIds: number[]): Promis
         host_gid: toLong(friendGid),
         is_all: false,
     })).finish();
-    const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Harvest', body);
+    // 1001040「果实被人摘走」是好友巡查里常见的竞态，批量失败后会自动逐块降级重试；
+    // 预期内的业务码不再由网关层打 warn。
+    const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Harvest', body, {
+        expectedErrorCodes: [1001040],
+    });
     const reply: any = types.HarvestReply.decode(replyBody);
     schedulerRef().updateOperationLimits(reply.operation_limits);
     return reply;
