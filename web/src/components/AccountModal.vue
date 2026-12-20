@@ -117,6 +117,55 @@ const yybProductDescription = computed(() => {
 })
 let yybPollTimer: ReturnType<typeof setTimeout> | undefined
 let yybFlowVersion = 0
+let yybStatusRequestVersion = 0
+const yybAccountStatuses = ref<Record<string, string>>({})
+const yybStatusLoading = ref(false)
+const yybStatusLoaded = ref(false)
+const YYB_RESCAN_STATUSES = new Set(['expired', 'session_only'])
+const yybBoundRef = computed(() => String(props.editData?.enhancedRef || '').trim())
+const yybBoundStatus = computed(() => yybBoundRef.value ? (yybAccountStatuses.value[yybBoundRef.value] || '') : '')
+const yybBoundNeedsRescan = computed(() => !!yybBoundRef.value && YYB_RESCAN_STATUSES.has(yybBoundStatus.value.toLowerCase()))
+const yybBoundStatusText = computed(() => {
+  if (yybStatusLoading.value)
+    return '正在检查 YYB 账号状态...'
+  const status = yybBoundStatus.value
+  if (!status)
+    return 'YYB 状态未知'
+  if (status === 'alive')
+    return 'YYB 状态：存活'
+  if (status === 'expired')
+    return 'YYB 状态：已失效'
+  if (status === 'session_only')
+    return 'YYB 状态：需补授权'
+  return `YYB 状态：${status}`
+})
+
+async function loadYybAccountStatuses() {
+  const version = ++yybStatusRequestVersion
+  yybStatusLoading.value = true
+  try {
+    const { data } = await api.get('/api/wx-login/enhanced/accounts', { timeout: 20000, skipErrorToast: true } as any)
+    if (version !== yybStatusRequestVersion)
+      return
+    const items = data?.ok && Array.isArray(data.data?.items) ? data.data.items : []
+    const next: Record<string, string> = {}
+    for (const item of items) {
+      if (item?.id !== undefined && item?.id !== null)
+        next[String(item.id)] = String(item.status || '')
+    }
+    yybAccountStatuses.value = next
+  }
+  catch {
+    if (version === yybStatusRequestVersion)
+      yybAccountStatuses.value = {}
+  }
+  finally {
+    if (version === yybStatusRequestVersion) {
+      yybStatusLoaded.value = true
+      yybStatusLoading.value = false
+    }
+  }
+}
 
 async function loadYybProducts() {
   try {
@@ -142,7 +191,8 @@ async function loadYybProducts() {
 }
 
 function onYybProductChange() {
-  if (props.show && activeLoginTab.value === 'wx_qr' && wxSource.value === 'yyb' && enhancedConfigured.value)
+  if (props.show && activeLoginTab.value === 'wx_qr' && wxSource.value === 'yyb' && enhancedConfigured.value
+    && (yybSessionId.value || wxQrUrl.value || yybLoading.value))
     void startYybLogin()
 }
 
@@ -161,12 +211,41 @@ function stopYybFlow() {
 function onWxSourceChange(value: 'scan' | 'yyb') {
   if (value === 'yyb') {
     stopWxPolling()
-    void startYybLogin()
+    void maybeAutoStartYybLogin()
   }
   else {
     stopYybFlow()
     void startWxLogin()
   }
+}
+
+/**
+ * 已绑定 YYB 且 Enhanced 未明确报告失效（过期/需补授权）时，不自动创建二维码，
+ * 只展示已绑定状态；用户手动点击「刷新二维码」才重新扫码。
+ */
+async function maybeAutoStartYybLogin() {
+  if (!enhancedConfigured.value || !props.show || activeLoginTab.value !== 'wx_qr' || wxSource.value !== 'yyb')
+    return
+  if (yybLoading.value || yybSessionId.value || wxQrUrl.value)
+    return
+  if (yybBoundRef.value && !yybBoundNeedsRescan.value) {
+    if (!yybStatusLoaded.value) {
+      wxStatus.value = '正在检查已绑定 YYB 账号状态...'
+      await loadYybAccountStatuses()
+    }
+    if (!props.show || activeLoginTab.value !== 'wx_qr' || wxSource.value !== 'yyb' || !enhancedConfigured.value)
+      return
+    if (yybLoading.value || yybSessionId.value || wxQrUrl.value)
+      return
+    if (yybBoundRef.value && !yybBoundNeedsRescan.value) {
+      wxError.value = ''
+      wxQrUrl.value = ''
+      const statusLabel = yybBoundStatusText.value.replace('YYB 状态：', '')
+      wxStatus.value = `已绑定 YYB 账号（${statusLabel}），可直接用已绑定账号取码；需要重新扫码请点「刷新二维码」`
+      return
+    }
+  }
+  await startYybLogin()
 }
 
 function scheduleYybPoll(sessionId: string, version: number) {
@@ -430,7 +509,8 @@ async function submitPendingQrAccount(platform: 'wx' | 'qq') {
     qqStatus.value = props.editData ? '正在重新登录...' : '正在添加账号...'
   }
 
-  const payload: any = { name, code, platform, loginType: 'manual' }
+  // 非 yyb 扫码登录成功后，清掉该账号可能残留的 YYB 绑定，避免下次仍用旧 Enhanced 账号取码。
+  const payload: any = { name, code, platform, loginType: 'manual', enhancedRef: '', enhancedOpenid: '' }
   const saved = await addAccount(payload, !!props.editData)
   if (!saved && props.show && activeLoginTab.value === `${platform}_qr`) {
     if (platform === 'wx')
@@ -488,7 +568,7 @@ async function loadLoginSettings() {
           if (!yybSessionId.value && !yybLoading.value) {
             if (wxTaskId.value || wxLoading.value)
               resetWxLogin()
-            void startYybLogin()
+            void maybeAutoStartYybLogin()
           }
         }
         else if (wxSource.value === 'scan' && !wxTaskId.value && !wxLoading.value && !yybSessionId.value) {
@@ -524,6 +604,8 @@ async function submitManual() {
     code,
     platform: props.editData ? (props.editData.platform || 'qq') : form.platform,
     loginType: 'manual',
+    enhancedRef: '',
+    enhancedOpenid: '',
   }
 
   await addAccount(payload, !!props.editData)
@@ -899,6 +981,10 @@ watch(() => props.show, (newVal) => {
     errorMessage.value = ''
     activeLoginTab.value = 'code'
     resetWxLogin()
+    yybStatusRequestVersion += 1
+    yybAccountStatuses.value = {}
+    yybStatusLoading.value = false
+    yybStatusLoaded.value = false
     wxSource.value = 'yyb'
     void loadWxChannels()
     void loadYybProducts()
@@ -919,7 +1005,7 @@ watch(() => props.show, (newVal) => {
 watch(activeLoginTab, (tab) => {
   if (tab === 'wx_qr' && wechatQrLoginEnabled.value && !wxTaskId.value) {
     if (wxSource.value === 'yyb' && enhancedConfigured.value)
-      void startYybLogin()
+      void maybeAutoStartYybLogin()
     else
       void startWxLogin()
   }
@@ -1079,6 +1165,15 @@ onBeforeUnmount(() => {
           <div class="min-h-64 flex flex-col items-center justify-center gap-3">
             <div v-if="wxQrUrl" class="bg-white p-2">
               <img :src="wxQrUrl" alt="微信登录二维码" class="h-52 w-52">
+            </div>
+            <div
+              v-else-if="wxSource === 'yyb' && yybBoundRef && !yybBoundNeedsRescan && !yybLoading"
+              class="min-h-52 w-64 flex flex-col items-center justify-center gap-2 px-3 text-center text-sm"
+            >
+              <span class="i-carbon-checkmark-outline text-2xl opacity-70" />
+              <span class="font-medium">已绑定 YYB 账号</span>
+              <span class="text-xs opacity-70">{{ yybBoundStatusText }}</span>
+              <span class="text-xs opacity-60">无需重新扫码，可直接用已绑定账号取码；需要重新扫码请点「刷新二维码」</span>
             </div>
             <div v-else class="h-52 w-52 flex items-center justify-center text-sm opacity-60">
               {{ wxLoading || yybLoading ? '正在获取二维码...' : '二维码不可用' }}

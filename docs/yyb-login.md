@@ -51,7 +51,7 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
 ## 4. 登录流程
 
 1. 微信扫码登录默认选中「yyb登录」（未配置 Enhanced 时自动回退为原生微信扫码，yyb 选项禁用并提示去设置）。
-2. 选择 yyb 扫码渠道（默认 `pcmgr` 腾讯电脑管家）后，后端建码，前端展示二维码，每 1.2 秒轮询一次。
+2. 新建账号或未绑定 YYB 的账号选择 yyb 扫码渠道（默认 `pcmgr` 腾讯电脑管家）后，后端建码，前端展示二维码，每 1.2 秒轮询一次；编辑已绑定账号时先查询 Enhanced 账号状态，只有 Enhanced 明确返回 `expired` / `session_only` 或用户手动点击「刷新二维码」才重新建码。
 3. 状态：`pending` 等待扫码、`scanned` 已扫码待确认、`authorized`（含 Enhanced 的 `confirmed` 归一）已授权、`cancelled/expired` 失效。
 4. `authorized` 后后端调用 confirm，Enhanced 返回账号 `{ id, openid, nickname, status }`。
 5. 后端用 `ref=id` 调 `/wxapp/getCode` 取农场 Code。
@@ -61,9 +61,11 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
 ## 5. 绑定与后续取码
 
 - 编辑已绑定账号时，yyb 登录页显示「用已绑定账号取码」，直接使用 `enhancedRef` 取 Code，无需扫码。
+- 已绑定账号且 Enhanced 未明确报告失效（存活、未检测或状态读取失败）时，进入 yyb 登录页不会自动调出二维码，只展示绑定状态；需要重新扫码时由用户手动点击「刷新二维码」。
+- 通过原生微信扫码、手动 Code 或 QQ 扫码更新账号时，会清空该账号的 `enhancedRef` / `enhancedOpenid`，避免下次仍沿用上一次的 YYB 绑定。
 - 账号卡片显示 `YYB · 存活 / 已失效 / 需补授权 / 未检测`，数据来自 `GET /api/wx-login/enhanced/accounts`（Enhanced v0.3.22 的 `session_only` 显示为「需补授权」，`unknown` 显示为「未检测」）。
 - 存活时账号卡片显示「YYB 获取最新 Code」按钮：后端取码后更新账号并自动重登；已失效会提示重新扫码绑定。
-- 未配置 integration token 时无法检测存活，显示「未检测」，按钮仍可手动尝试。
+- 未配置 integration token 时无法检测存活，显示「未检测」，按钮仍可手动尝试；此时同样不会自动调出二维码。
 
 ## 6. 面板接口
 
