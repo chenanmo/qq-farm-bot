@@ -52,7 +52,9 @@ message SeasonInfo {
     SeasonPass pass = 10;
 }
 
-message GetSeasonInfoRequest {}
+message GetSeasonInfoRequest {
+    bool skip_update_notified_level = 1;
+}
 
 message GetSeasonInfoReply {
     SeasonInfo season_info = 1;

@@ -256,6 +256,8 @@ function encodePlantRequest(seedId: number | string, landIds: number[]): Uint8Ar
     }
     idsWriter.ldelim();
     itemWriter.ldelim();
+    // PlantRequest.field 3 = PlantMode.PLANT_MODE_SELF
+    writer.uint32(24).int32(1);
     return writer.finish();
 }
 

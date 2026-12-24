@@ -6,6 +6,7 @@ import "corepb.proto";
 
 message GetEmailListRequest {
     int32 box_type = 1;
+    int32 global_scene_id = 2;
 }
 
 message EmailItem {
@@ -21,11 +22,13 @@ message EmailItem {
 
 message GetEmailListReply {
     repeated EmailItem emails = 1;
+    int32 max_count = 2;
 }
 
 message ReadEmailRequest {
     int32 box_type = 1;
     string email_id = 2;
+    int32 global_scene_id = 3;
 }
 
 message ReadEmailReply {}
@@ -33,6 +36,7 @@ message ReadEmailReply {}
 message ClaimEmailRequest {
     int32 box_type = 1;
     string email_id = 2;
+    int32 global_scene_id = 3;
 }
 
 message ClaimEmailReply {
@@ -42,14 +46,21 @@ message ClaimEmailReply {
 message BatchClaimEmailRequest {
     int32 box_type = 1;
     repeated string email_ids = 2;
+    int32 global_scene_id = 3;
 }
 
-message BatchClaimEmailReply {}
+message BatchClaimEmailReply {
+    repeated corepb.Item rewards = 1;
+    repeated string unclaimed_email_ids = 2;
+}
 
 // --- 批量删除邮件 ---
 message BatchDeleteEmailRequest {
     int32 box_type = 1;
     repeated string email_ids = 2;
+    int32 global_scene_id = 3;
 }
 
-message BatchDeleteEmailReply {}
+message BatchDeleteEmailReply {
+    repeated string undeleted_email_ids = 1;
+}

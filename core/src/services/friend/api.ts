@@ -131,6 +131,8 @@ export async function enterFriendFarm(friendGid: number, priority: 'low' | 'norm
     const body: Uint8Array = types.VisitEnterRequest.encode(types.VisitEnterRequest.create({
         host_gid: toLong(friendGid),
         reason: 2,  // ENTER_REASON_FRIEND
+        host_type: 0,
+        share_key: '',
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.visitpb.VisitService', 'Enter', body, { priority });
     const reply: any = types.VisitEnterReply.decode(replyBody);
@@ -142,6 +144,7 @@ export async function enterFriendFarm(friendGid: number, priority: 'low' | 'norm
 export async function leaveFriendFarm(friendGid: number, priority: 'low' | 'normal' = 'normal'): Promise<void> {
     const body: Uint8Array = types.VisitLeaveRequest.encode(types.VisitLeaveRequest.create({
         host_gid: toLong(friendGid),
+        host_type: 0,
     })).finish();
     try {
         await sendMsgAsync('gamepb.visitpb.VisitService', 'Leave', body, { priority });
@@ -153,6 +156,8 @@ export async function helpWater(friendGid: number, landIds: number[], stopWhenEx
     const body: Uint8Array = types.WaterLandRequest.encode(types.WaterLandRequest.create({
         land_ids: landIds,
         host_gid: toLong(friendGid),
+        host_type: 0,
+        reason: 2,
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'WaterLand', body);
     const reply: any = types.WaterLandReply.decode(replyBody);
@@ -251,6 +256,9 @@ export async function stealHarvest(friendGid: number, landIds: number[]): Promis
         land_ids: landIds,
         host_gid: toLong(friendGid),
         is_all: false,
+        host_type: 0,
+        reason: 2,
+        mode: 2,
     })).finish();
     // 1001040「果实被人摘走」是好友巡查里常见的竞态，批量失败后会自动逐块降级重试；
     // 预期内的业务码不再由网关层打 warn。
@@ -305,6 +313,8 @@ export async function putPlantItemsDetailed(friendGid: number, landIds: number[]
             const body: Uint8Array = RequestType.encode(RequestType.create({
                 land_ids: [toLong(landId)],
                 host_gid: toLong(friendGid),
+                host_type: 0,
+                reason: 2,
             })).finish();
             const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', method, body, {
                 expectedErrorCodes: [1001046],
@@ -364,4 +374,3 @@ export async function putSocialItem(friendGid: number, landId: number, itemId: n
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'PutSocialItem', body);
     return types.PutSocialItemReply.decode(replyBody);
 }
-

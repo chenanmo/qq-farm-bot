@@ -8,7 +8,7 @@ export {};
  */
 
 const crypto = require('node:crypto');
-const { sendMsgAsync } = require('../utils/network');
+const { sendMsgAsync, getUserState } = require('../utils/network');
 const { types } = require('../utils/proto');
 const { log, toNum, getSystemDateKey, getSystemClockMinutes, getServerTimeSec } = require('../utils/utils');
 const { getDataFile } = require('../config/runtime-paths');
@@ -16,6 +16,14 @@ const { readJsonFileStrict, writeJsonFileAtomic } = require('./json-db');
 const { parseHourOfDay } = require('../utils/hour-of-day');
 
 const DAILY_KEY: string = 'email_rewards';
+
+function currentGlobalSceneId(): number {
+    try {
+        return Number(getUserState?.()?.globalSceneId) || 1;
+    } catch {
+        return 1;
+    }
+}
 const DEFAULT_EMAIL_CLAIM_HOUR: number = 10;
 const STATE_VERSION: number = 1;
 const MINUTES_PER_DAY: number = 24 * 60;
@@ -168,6 +176,7 @@ function resetEmailClaimStateForTest(): void {
 async function getEmailList(boxType: number = 1): Promise<any> {
     const body: Uint8Array = types.GetEmailListRequest.encode(types.GetEmailListRequest.create({
         box_type: normalizeBoxType(boxType),
+        global_scene_id: currentGlobalSceneId(),
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.emailpb.EmailService', 'GetEmailList', body);
     return types.GetEmailListReply.decode(replyBody);
@@ -177,6 +186,7 @@ async function claimEmail(boxType: number = 1, emailId: string = ''): Promise<an
     const body: Uint8Array = types.ClaimEmailRequest.encode(types.ClaimEmailRequest.create({
         box_type: normalizeBoxType(boxType),
         email_id: String(emailId || ''),
+        global_scene_id: currentGlobalSceneId(),
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.emailpb.EmailService', 'ClaimEmail', body);
     return types.ClaimEmailReply.decode(replyBody);
@@ -186,6 +196,7 @@ async function batchClaimEmail(boxType: number = 1, emailIds: string[] = []): Pr
     const body: Uint8Array = types.BatchClaimEmailRequest.encode(types.BatchClaimEmailRequest.create({
         box_type: normalizeBoxType(boxType),
         email_ids: emailIds.map(String).filter(Boolean),
+        global_scene_id: currentGlobalSceneId(),
     })).finish();
     // BatchClaimEmail 有正式响应。等待回包后才能把邮件计入已领取，
     // 否则发送成功但网关返回业务错误时会被误判为成功。
@@ -333,6 +344,7 @@ async function batchDeleteEmail(boxType: number = 1, emailIds: string[] = []): P
     const body: Uint8Array = types.BatchDeleteEmailRequest.encode(types.BatchDeleteEmailRequest.create({
         box_type: normalizeBoxType(boxType),
         email_ids: emailIds.map(String),
+        global_scene_id: currentGlobalSceneId(),
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.emailpb.EmailService', 'BatchDeleteEmail', body);
     return types.BatchDeleteEmailReply.decode(replyBody);

@@ -188,8 +188,12 @@ message HeartbeatReply {
 message ReportArkClickRequest {
     int64 sharer_id = 1;
     string sharer_open_id = 2;
-    int64 share_cfg_id = 3;
-    string scene_id = 4;
+    string scene_id = 3;
+    int64 share_cfg_id = 4;
+    string share_key = 5;
+    int32 ark_biz_type = 6;
+    bytes ark_biz_param = 7;
+    int32 game_scene_id = 8;
 }
 
 message ReportArkClickReply {
@@ -229,7 +233,13 @@ message SetDisplayInfoRequest {
 }
 
 message SetDisplayInfoReply {
-    BasicInfo basic = 1;
+    string name = 1;
+    string avatar_url = 2;
+    string signature = 3;
+    int32 gender = 5;
+    string remark = 6;
+    bytes vip_info = 7;
+    int32 authorized_status = 8;
 }
 
 // ============ 设置QQ好友推荐授权 ============
@@ -245,9 +255,16 @@ message SetQQFriendRecommendAuthorizedReply {
 message GetUserSettingsRequest {}
 
 message UserSettings {
-    int64 qq_friend_recommend_authorized = 1;
-    bool disable_nudge = 2;
-    bool field_3 = 3;
+    bool disable_nudge = 1;
+    bool disable_month_card = 2;
+    bool disable_qq_subscribe = 3;
+    bool disable_wx_friend_recommend = 4;
+    bool disable_interact_offline_summary = 5;
+    bool allow_ark_visit = 6;
+    bool allow_msgboard_apply = 7;
+    bool disable_mc_building_bubble = 8;
+    bool enable_ranch_shop_auto_place = 9;
+    bool enable_ranch_shop_auto_feed = 10;
 }
 
 message GetUserSettingsReply {

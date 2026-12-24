@@ -88,6 +88,8 @@ async function sendReportArkClick(sharerId: string | null, sharerOpenId: string 
         sharer_open_id: sharerOpenId,
         share_cfg_id: toLong(shareSource || 0),
         scene_id: '1256',  // 模拟微信场景
+        share_key: '',
+        game_scene_id: 1,
     })).finish();
 
     const { body: replyBody } = await sendMsgAsync('gamepb.userpb.UserService', 'ReportArkClick', body);
