@@ -117,7 +117,9 @@ export const useMsgBoardStore = defineStore('msgboard', () => {
       return { ok: false, error: getApiErrorMessage(cause, '留言板操作失败') }
     }
     finally {
-      if (request === revision)
+      // 写成功但快照为 null 时会调用 fetch()，fetch 会推进 revision；
+      // 这里按 action 清理 pending，避免按钮永久停在处理中。
+      if (pending.value === action)
         pending.value = ''
     }
   }
