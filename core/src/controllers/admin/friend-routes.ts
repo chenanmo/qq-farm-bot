@@ -141,6 +141,33 @@ function mountFriendRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
+    // 留言板：查看与操作（与「最近访客」同在好友页入口）
+    app.get('/api/msgboard', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const data = await ctx.provider.getMsgBoardSnapshot(id, {
+                ownerGid: req.query.ownerGid,
+                page: req.query.page,
+                pageSize: req.query.pageSize,
+            });
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    app.post('/api/msgboard/:action', async (req: Request, res: Response) => {
+        const id = getAccId(ctx, req);
+        if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
+        try {
+            const data = await ctx.provider.operateMsgBoard(id, String(req.params.action || ''), req.body || {});
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
     // API: 好友农田详情
     app.get('/api/friend/:gid/lands', async (req: Request, res: Response) => {
         const id = getAccId(ctx, req);

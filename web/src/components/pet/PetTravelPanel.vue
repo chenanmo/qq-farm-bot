@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 import { ChuanshuMapTab, ChuanshuMemoryTab, ChuanshuTripTab } from '@/components/activity/gameplays/chuanshu'
 import { useAccountStore } from '@/stores/account'
 import { useCollectionsStore } from '@/stores/collections'
+import { useToastStore } from '@/stores/toast'
 import { useTravelStore } from '@/stores/travel'
 
 /**
@@ -17,6 +18,7 @@ type TravelTab = Extract<ActivityTabKey, 'trip' | 'map' | 'memory'> | 'coop' | '
 const accountStore = useAccountStore()
 const travelStore = useTravelStore()
 const collectionsStore = useCollectionsStore()
+const toast = useToastStore()
 const { currentAccountId } = storeToRefs(accountStore)
 const { activity, loading, error, pending } = storeToRefs(travelStore)
 const { data: collectionSnapshot } = storeToRefs(collectionsStore)
@@ -106,23 +108,35 @@ const memoryActivity = computed(() => {
 })
 
 /** 藏品激活 / 升星：0→1 星就是「激活」，之后是升星，走同一个 UpgradeCollection 协议。 */
-function upgradeCollection(item: any) {
+async function upgradeCollection(item: any) {
   const id = accountId()
+  if (!id)
+    return
   const expectedStarLevel = Number(item.starLevel) || 0
-  void collectionsStore.operate(id, 'upgrade', {
+  const result = await collectionsStore.operate(id, 'upgrade', {
     collectionId: Number(item.id),
     expectedStarLevel,
     expectedCosts: (item.nextStarCosts ?? []).map((cost: any) => ({ itemId: Number(cost.itemId), count: Number(cost.count) })),
   })
+  if (result.ok)
+    toast.success(item.activated ? `${item.name}已升至 ${expectedStarLevel + 1} 星` : `${item.name}已激活`)
+  else if (!result.stale)
+    toast.error(result.error || '藏品操作失败')
 }
 /** 藏品展示 / 取消展示（SwitchSceneDisplay） */
-function displayCollection(item: any, displayed: boolean) {
+async function displayCollection(item: any, displayed: boolean) {
   const id = accountId()
-  void collectionsStore.operate(id, 'display', {
+  if (!id)
+    return
+  const result = await collectionsStore.operate(id, 'display', {
     collectionId: Number(item.id),
     displayed,
     expectedDisplayItemId: collectionSnapshot.value?.display?.itemId ?? '0',
   })
+  if (result.ok)
+    toast.success(displayed ? `正在展示${item.name}` : '已取消展示')
+  else if (!result.stale)
+    toast.error(result.error || '藏品操作失败')
 }
 function reloadCollections() {
   void collectionsStore.fetch(accountId())

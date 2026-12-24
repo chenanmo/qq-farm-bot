@@ -15,6 +15,7 @@ import { getApiErrorMessage } from '@/api'
 import CareerHarvestSteal from '@/components/CareerHarvestSteal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import LandCard from '@/components/LandCard.vue'
+import MsgBoardPanel from '@/components/MsgBoardPanel.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import CloseFriendPanel from '@/components/CloseFriendPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
@@ -144,6 +145,7 @@ const TABS = [
   { key: 'closefriends', label: '密友', icon: 'i-carbon-friendship' },
   { key: 'blacklist', label: '好友黑名单', icon: 'i-carbon-rule-cancelled' },
   { key: 'visitors', label: '最近访客', icon: 'i-carbon-recently-viewed' },
+  { key: 'msgboard', label: '留言板', icon: 'i-carbon-chat' },
 ] as const
 
 type TabKey = typeof TABS[number]['key']
@@ -1531,6 +1533,9 @@ async function handleBatchAddKnownFriendGids() {
             仅展示最近 {{ visibleInteractRecords.length }} 条
           </div>
         </div>
+      </div>
+      <div v-else-if="activeTab === 'msgboard'" class="space-y-4">
+        <MsgBoardPanel />
       </div>
       <div v-else-if="activeTab === 'closefriends'" class="space-y-4">
         <CloseFriendPanel />

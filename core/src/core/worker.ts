@@ -1360,6 +1360,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getLands',
     'getIllustratedSnapshot',
     'getCollectionsSnapshot',
+    'getMsgBoardSnapshot',
     'getSolarCalendar',
     'getFriends',
     'getFriendsCache',
@@ -1461,6 +1462,12 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'operateCollections':
                     result = await require('../services/collections').operateCollections(args[0], args[1]);
+                    break;
+                case 'getMsgBoardSnapshot':
+                    result = await require('../services/msgboard').getMsgBoardSnapshot(args[0] || {});
+                    break;
+                case 'operateMsgBoard':
+                    result = await require('../services/msgboard').operateMsgBoard(args[0], args[1] || {});
                     break;
                 case 'claimIllustratedRewards':
                     result = await require('../services/illustrated').claimIllustratedRewards(args[0]);

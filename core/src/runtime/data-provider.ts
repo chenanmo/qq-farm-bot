@@ -117,6 +117,8 @@ function createDataProvider(options: DataProviderOptions) {
         getIllustratedSnapshot: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getIllustratedSnapshot'),
         getCollectionsSnapshot: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getCollectionsSnapshot'),
         operateCollections: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateCollections', action, input),
+        getMsgBoardSnapshot: (accountRef: string, options?: any) => callWorkerApi(resolveAccountRefId(accountRef), 'getMsgBoardSnapshot', options || {}),
+        operateMsgBoard: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateMsgBoard', action, input),
         getRanchState: (accountRef: string, view: string, shopId?: number, hostGid?: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRanchState', view, shopId, hostGid),
         runManualRanchPatrol: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'runManualRanchPatrol'),
         clearRanchIllustratedNew: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearRanchIllustratedNew'),

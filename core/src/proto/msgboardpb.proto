@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package gamepb.msgboardpb;
+
+// 留言板协议：字段号按官方 1.18.3.29 客户端源码与 2026-12-25 抓包核对。
+message IntimacyRelation {
+    int32 relation_type = 1;
+    int64 level = 2;
+    int64 intimacy = 3;
+}
+
+message ReplyInfo {
+    string id = 1;
+    int64 gid = 2;
+    int64 author_gid = 3;
+    string author_name = 4;
+    string author_avatar = 5;
+    string content = 6;
+    int64 create_time = 7;
+    int32 like_count = 8;
+    bool is_liked = 9;
+    int32 author_level = 10;
+    int64 reply_to_gid = 11;
+    string reply_to_name = 12;
+    string parent_id = 13;
+    string reply_to_reply_id = 14;
+}
+
+message MessageInfo {
+    string id = 1;
+    int64 gid = 2;
+    int64 author_gid = 3;
+    string author_name = 4;
+    string author_avatar = 5;
+    string content = 6;
+    int64 create_time = 7;
+    int32 like_count = 8;
+    bool is_liked = 10;
+    int32 author_level = 12;
+    int32 visibility = 13;
+    int64 author_avatar_frame_id = 14;
+    int32 author_avatar_frame_type = 15;
+    int64 pinned_time = 16;
+    repeated ReplyInfo replies = 17;
+    int32 reply_count = 18;
+    IntimacyRelation intimacy_relation = 24;
+}
+
+message WelcomeRecord {
+    string content = 1;
+    int64 updated_time = 2;
+    string entry_id = 3;
+    int32 like_count = 4;
+    bool is_liked = 5;
+}
+
+message MsgBoardProfile {
+    string welcome_message = 1;
+    int64 welcome_updated_time = 2;
+    WelcomeRecord welcome_record = 3;
+    bool msgboard_closed = 4;
+    int32 message_unread_count = 5;
+    int32 notification_unread_count = 6;
+    string subscribe_template_id = 7;
+    int64 last_auth_set_time = 8;
+    string qq_subscribe_jump_url = 9;
+    bool welcome_just_updated = 10;
+}
+
+message GetMsgBoardProfileRequest { int64 owner_gid = 1; }
+message GetMsgBoardProfileResponse { MsgBoardProfile profile = 1; }
+message GetMessageListRequest { int64 gid = 1; int32 page = 2; int32 page_size = 3; }
+message GetMessageListResponse { repeated MessageInfo messages = 1; bool has_more = 2; MsgBoardProfile profile = 3; }
+message PostMessageRequest { int64 owner_gid = 1; int64 author_gid = 2; string content = 3; int32 visibility = 4; }
+message PostMessageResponse { MessageInfo message = 1; }
+message PostReplyRequest { string parent_id = 1; int64 author_gid = 2; string content = 3; string reply_to_id = 4; }
+message PostReplyResponse { ReplyInfo reply = 1; }
+message LikeEntryRequest { string entry_id = 1; bool is_like = 2; int32 entry_type = 3; }
+message LikeEntryResponse { int32 like_count = 1; bool is_liked = 2; }
+message DeleteEntryRequest { string entry_id = 1; }
+message DeleteEntryResponse {}
+message PinEntryRequest { string entry_id = 1; bool pinned = 2; }
+message PinEntryResponse { MessageInfo message = 1; }
