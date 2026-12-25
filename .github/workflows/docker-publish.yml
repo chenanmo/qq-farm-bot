@@ -60,7 +60,7 @@ jobs:
         id: host
         run: |
           set -euo pipefail
-          IMAGE="${{ steps.meta.outputs.namespace }}/qq-farm-host"
+          IMAGE="${{ steps.meta.outputs.namespace }}/qqfarm-host"
           PREV="$(docker pull "$IMAGE:latest" >/dev/null 2>&1 && docker image inspect "$IMAGE:latest" --format '{{index .Config.Labels "farm.host.fingerprint"}}' || true)"
           if [ "${{ inputs.force_host }}" = "true" ] || [ "$PREV" != "${{ steps.meta.outputs.host_fp }}" ]; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
@@ -76,15 +76,15 @@ jobs:
           target: app
           push: true
           tags: |
-            ${{ steps.meta.outputs.namespace }}/qq-farm-app:latest
-            ${{ steps.meta.outputs.namespace }}/qq-farm-app:sha-${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.namespace }}/qqfarm-app:latest
+            ${{ steps.meta.outputs.namespace }}/qqfarm-app:sha-${{ steps.meta.outputs.short_sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             farm.component=app
             farm.session.ipc.version=${{ steps.meta.outputs.ipc }}
             farm.tsdk.version=${{ steps.meta.outputs.tsdk }}
-          cache-from: type=gha,scope=qq-farm-app
-          cache-to: type=gha,mode=max,scope=qq-farm-app
+          cache-from: type=gha,scope=qqfarm-app
+          cache-to: type=gha,mode=max,scope=qqfarm-app
 
       - name: Build and push host image
         if: steps.host.outputs.needed == 'true'
@@ -95,16 +95,16 @@ jobs:
           target: host
           push: true
           tags: |
-            ${{ steps.meta.outputs.namespace }}/qq-farm-host:latest
-            ${{ steps.meta.outputs.namespace }}/qq-farm-host:sha-${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.namespace }}/qqfarm-host:latest
+            ${{ steps.meta.outputs.namespace }}/qqfarm-host:sha-${{ steps.meta.outputs.short_sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             farm.component=host
             farm.session.ipc.version=${{ steps.meta.outputs.ipc }}
             farm.host.fingerprint=${{ steps.meta.outputs.host_fp }}
             farm.tsdk.version=${{ steps.meta.outputs.tsdk }}
-          cache-from: type=gha,scope=qq-farm-host
-          cache-to: type=gha,mode=max,scope=qq-farm-host
+          cache-from: type=gha,scope=qqfarm-host
+          cache-to: type=gha,mode=max,scope=qqfarm-host
 
       - name: Build and push updater image
         uses: docker/build-push-action@v6
@@ -114,10 +114,10 @@ jobs:
           target: updater
           push: true
           tags: |
-            ${{ steps.meta.outputs.namespace }}/qq-farm-updater:latest
-            ${{ steps.meta.outputs.namespace }}/qq-farm-updater:sha-${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.namespace }}/qqfarm-updater:latest
+            ${{ steps.meta.outputs.namespace }}/qqfarm-updater:sha-${{ steps.meta.outputs.short_sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             farm.component=updater
-          cache-from: type=gha,scope=qq-farm-updater
-          cache-to: type=gha,mode=max,scope=qq-farm-updater
+          cache-from: type=gha,scope=qqfarm-updater
+          cache-to: type=gha,mode=max,scope=qqfarm-updater

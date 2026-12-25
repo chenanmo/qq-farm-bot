@@ -2,9 +2,9 @@
 
 三容器把游戏连接、面板服务和自动更新分开：
 
-- `host`（`qq-farm-host`）：只运行 `session-host`、`gateway-worker`、协议和 TSDK，持有游戏 WebSocket 与心跳。
-- `app`（`qq-farm-app`）：后端、前端、管理接口、自动化任务和账号 worker，通过 `/app/runtime/session-host.sock` 连接 host。
-- `updater`（`qq-farm-updater`）：挂载 `/var/run/docker.sock`，检查并拉取镜像；自动重建 app，host 只提示用户手动确认。
+- `host`（`qqfarm-host`）：只运行 `session-host`、`gateway-worker`、协议和 TSDK，持有游戏 WebSocket 与心跳。
+- `app`（`qqfarm-app`）：后端、前端、管理接口、自动化任务和账号 worker，通过 `/app/runtime/session-host.sock` 连接 host。
+- `updater`（`qqfarm-updater`）：挂载 `/var/run/docker.sock`，检查并拉取镜像；自动重建 app，host 只提示用户手动确认。
 
 ## 数据目录
 
@@ -89,7 +89,7 @@ docker compose up -d
 | `DOCKERHUB_USERNAME` | Docker Hub 用户名，不是邮箱 |
 | `DOCKERHUB_TOKEN` | 上一步生成的 Personal access token |
 
-如果 Docker Hub 用户名不是 `chenanmo`，再在 **Variables** 标签添加仓库变量：
+如果 Docker Hub 用户名不是 `chendarkdevil`，再在 **Variables** 标签添加仓库变量：
 
 | 名称 | 值 |
 | --- | --- |
@@ -98,9 +98,9 @@ docker compose up -d
 同时需要修改服务器部署目录的 `.env`，让 compose 使用对应命名空间的镜像：
 
 ```env
-APP_IMAGE=你的DockerHub用户名/qq-farm-app:latest
-HOST_IMAGE=你的DockerHub用户名/qq-farm-host:latest
-UPDATER_IMAGE=你的DockerHub用户名/qq-farm-updater:latest
+APP_IMAGE=你的DockerHub用户名/qqfarm-app:latest
+HOST_IMAGE=你的DockerHub用户名/qqfarm-host:latest
+UPDATER_IMAGE=你的DockerHub用户名/qqfarm-updater:latest
 ```
 
 ### 3. 触发镜像构建
@@ -110,9 +110,9 @@ UPDATER_IMAGE=你的DockerHub用户名/qq-farm-updater:latest
 
 构建完成后，在 Docker Hub 账号下应能看到：
 
-- `qq-farm-app`
-- `qq-farm-host`
-- `qq-farm-updater`
+- `qqfarm-app`
+- `qqfarm-host`
+- `qqfarm-updater`
 
 ### 4. 安全提示
 
@@ -123,9 +123,9 @@ UPDATER_IMAGE=你的DockerHub用户名/qq-farm-updater:latest
 
 `.github/workflows/docker-publish.yml` 在推送到 `master` 时自动执行：
 
-- 构建并推送 `qq-farm-app:latest` 和 `sha-<短提交>`
-- 构建并推送 `qq-farm-updater:latest` 和 `sha-<短提交>`
-- 计算 host 源码指纹，只有协议/tsdk/会话相关文件变化时才构建并推送 `qq-farm-host:latest`
+- 构建并推送 `qqfarm-app:latest` 和 `sha-<短提交>`
+- 构建并推送 `qqfarm-updater:latest` 和 `sha-<短提交>`
+- 计算 host 源码指纹，只有协议/tsdk/会话相关文件变化时才构建并推送 `qqfarm-host:latest`
 
 需要在 GitHub 仓库配置：
 
@@ -135,11 +135,11 @@ UPDATER_IMAGE=你的DockerHub用户名/qq-farm-updater:latest
 
 镜像默认推送到：
 
-- `chenanmo/qq-farm-app:latest`
-- `chenanmo/qq-farm-host:latest`
-- `chenanmo/qq-farm-updater:latest`
+- `chendarkdevil/qqfarm-app:latest`
+- `chendarkdevil/qqfarm-host:latest`
+- `chendarkdevil/qqfarm-updater:latest`
 
-如果 Docker Hub 用户名不是 `chenanmo`，在 GitHub 仓库 Variables 设置 `DOCKERHUB_NAMESPACE`，并在服务器 `.env` 中修改 `APP_IMAGE`、`HOST_IMAGE`、`UPDATER_IMAGE`。
+如果 Docker Hub 用户名不是 `chendarkdevil`，在 GitHub 仓库 Variables 设置 `DOCKERHUB_NAMESPACE`，并在服务器 `.env` 中修改 `APP_IMAGE`、`HOST_IMAGE`、`UPDATER_IMAGE`。
 
 ## 更新器行为
 
@@ -157,9 +157,9 @@ UPDATER_IMAGE=你的DockerHub用户名/qq-farm-updater:latest
 | --- | --- | --- |
 | `PORT` | `3008` | 面板对外端口（映射到 app 的 3007） |
 | `TZ` | `Asia/Shanghai` | 时区 |
-| `APP_IMAGE` | `chenanmo/qq-farm-app:latest` | app 镜像 |
-| `HOST_IMAGE` | `chenanmo/qq-farm-host:latest` | host 镜像 |
-| `UPDATER_IMAGE` | `chenanmo/qq-farm-updater:latest` | 更新器镜像 |
+| `APP_IMAGE` | `chendarkdevil/qqfarm-app:latest` | app 镜像 |
+| `HOST_IMAGE` | `chendarkdevil/qqfarm-host:latest` | host 镜像 |
+| `UPDATER_IMAGE` | `chendarkdevil/qqfarm-updater:latest` | 更新器镜像 |
 | `UPDATE_CHECK_INTERVAL_MS` | `600000` | 更新检查间隔 |
 | `AUTO_UPDATE_APP` | `true` | 是否自动更新 app |
 | `HOST_STACK_DIR` | 自动识别 | 手动指定 compose 在宿主机上的绝对路径 |
@@ -167,7 +167,7 @@ UPDATER_IMAGE=你的DockerHub用户名/qq-farm-updater:latest
 ## 安全与排查
 
 - `updater` 需要挂载 `/var/run/docker.sock`，等价于宿主机 root 权限；只应部署在自己的可信服务器上，不要暴露到公网。
-- 更新器日志：`docker logs -f qq-farm-updater`
+- 更新器日志：`docker logs -f qqfarm-updater`
 - 更新状态文件：`/opt/qq-farm/updater/state.json`
 - app 与 host 通过共享的 `/app/runtime/session-host.sock` 通信；app 重建时会自动 detach/attach 已有在线会话，正常不会断开游戏连接。
 - 如果自动识别不到宿主机 compose 目录，在 `.env` 中设置 `HOST_STACK_DIR=/opt/qq-farm` 后重启 updater。

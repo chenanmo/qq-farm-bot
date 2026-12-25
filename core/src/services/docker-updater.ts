@@ -112,7 +112,7 @@ function buildStatus(stateDir: string) {
         lastError: String(state.lastError || ''),
         app: {
             service: String(appRaw.service || 'app'),
-            container: String(appRaw.container || 'qq-farm-app'),
+            container: String(appRaw.container || 'qqfarm-app'),
             image: String(appRaw.image || ''),
             currentImageId: String(appRaw.currentImageId || ''),
             currentRevision: String(appRaw.currentRevision || ''),
@@ -128,7 +128,7 @@ function buildStatus(stateDir: string) {
         },
         host: {
             service: String(hostRaw.service || 'host'),
-            container: String(hostRaw.container || 'qq-farm-host'),
+            container: String(hostRaw.container || 'qqfarm-host'),
             image: String(hostRaw.image || ''),
             currentImageId: String(hostRaw.currentImageId || ''),
             currentFingerprint: String(hostRaw.currentFingerprint || ''),

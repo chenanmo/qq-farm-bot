@@ -1,7 +1,7 @@
 services:
   host:
-    image: ${HOST_IMAGE:-chenanmo/qq-farm-host:latest}
-    container_name: qq-farm-host
+    image: ${HOST_IMAGE:-chendarkdevil/qqfarm-host:latest}
+    container_name: qqfarm-host
     restart: unless-stopped
     command: ["node", "dist/session/host.js"]
     volumes:
@@ -26,8 +26,8 @@ services:
         max-file: "3"
 
   app:
-    image: ${APP_IMAGE:-chenanmo/qq-farm-app:latest}
-    container_name: qq-farm-app
+    image: ${APP_IMAGE:-chendarkdevil/qqfarm-app:latest}
+    container_name: qqfarm-app
     restart: unless-stopped
     depends_on:
       host:
@@ -61,8 +61,8 @@ services:
         max-file: "3"
 
   updater:
-    image: ${UPDATER_IMAGE:-chenanmo/qq-farm-updater:latest}
-    container_name: qq-farm-updater
+    image: ${UPDATER_IMAGE:-chendarkdevil/qqfarm-updater:latest}
+    container_name: qqfarm-updater
     restart: unless-stopped
     depends_on:
       host:
@@ -76,12 +76,12 @@ services:
     environment:
       - TZ=${TZ:-Asia/Shanghai}
       - FARM_UPDATER_STATE_DIR=/app/updater
-      - APP_IMAGE=${APP_IMAGE:-chenanmo/qq-farm-app:latest}
-      - HOST_IMAGE=${HOST_IMAGE:-chenanmo/qq-farm-host:latest}
+      - APP_IMAGE=${APP_IMAGE:-chendarkdevil/qqfarm-app:latest}
+      - HOST_IMAGE=${HOST_IMAGE:-chendarkdevil/qqfarm-host:latest}
       - APP_SERVICE=app
       - HOST_SERVICE=host
-      - APP_CONTAINER=qq-farm-app
-      - HOST_CONTAINER=qq-farm-host
+      - APP_CONTAINER=qqfarm-app
+      - HOST_CONTAINER=qqfarm-host
       - UPDATE_CHECK_INTERVAL_MS=${UPDATE_CHECK_INTERVAL_MS:-600000}
       - UPDATE_INITIAL_DELAY_MS=${UPDATE_INITIAL_DELAY_MS:-15000}
       - UPDATE_HEALTH_TIMEOUT_MS=${UPDATE_HEALTH_TIMEOUT_MS:-90000}

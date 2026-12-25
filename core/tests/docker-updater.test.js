@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 const dockerUpdater = require('../dist/services/docker-updater');
 
 function tempStateDir() {
-    return fs.mkdtempSync(path.join(os.tmpdir(), 'qq-farm-updater-'));
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'qqfarm-updater-'));
 }
 
 function writeState(dir, state) {
@@ -117,7 +117,7 @@ test('host 指纹脚本输出稳定的 32 位标识', () => {
 
 test('更新器回滚镜像引用正确处理 registry 端口和标签', async () => {
     const updater = await import(pathToFileURL(path.resolve(__dirname, '../../tools/docker-updater.mjs')).href);
-    assert.equal(updater.rollbackImageRef('chenanmo/qq-farm-app:latest'), 'chenanmo/qq-farm-app:rollback');
-    assert.equal(updater.rollbackImageRef('chenanmo/qq-farm-app'), 'chenanmo/qq-farm-app:rollback');
+    assert.equal(updater.rollbackImageRef('chendarkdevil/qqfarm-app:latest'), 'chendarkdevil/qqfarm-app:rollback');
+    assert.equal(updater.rollbackImageRef('chendarkdevil/qqfarm-app'), 'chendarkdevil/qqfarm-app:rollback');
     assert.equal(updater.rollbackImageRef('registry.example.com:5000/ns/app:latest'), 'registry.example.com:5000/ns/app:rollback');
 });

@@ -18,10 +18,10 @@ const DISMISS_FILE = path.join(STATE_DIR, 'host-upgrade.dismiss.json');
 
 const APP_SERVICE = process.env.APP_SERVICE || 'app';
 const HOST_SERVICE = process.env.HOST_SERVICE || 'host';
-const APP_CONTAINER = process.env.APP_CONTAINER || 'qq-farm-app';
-const HOST_CONTAINER = process.env.HOST_CONTAINER || 'qq-farm-host';
-const APP_IMAGE = process.env.APP_IMAGE || 'chenanmo/qq-farm-app:latest';
-const HOST_IMAGE = process.env.HOST_IMAGE || 'chenanmo/qq-farm-host:latest';
+const APP_CONTAINER = process.env.APP_CONTAINER || 'qqfarm-app';
+const HOST_CONTAINER = process.env.HOST_CONTAINER || 'qqfarm-host';
+const APP_IMAGE = process.env.APP_IMAGE || 'chendarkdevil/qqfarm-app:latest';
+const HOST_IMAGE = process.env.HOST_IMAGE || 'chendarkdevil/qqfarm-host:latest';
 const CHECK_INTERVAL_MS = positiveNumber(process.env.UPDATE_CHECK_INTERVAL_MS, 10 * 60 * 1000);
 const INITIAL_DELAY_MS = positiveNumber(process.env.UPDATE_INITIAL_DELAY_MS, 15 * 1000);
 const HEALTH_TIMEOUT_MS = positiveNumber(process.env.UPDATE_HEALTH_TIMEOUT_MS, 90 * 1000);
