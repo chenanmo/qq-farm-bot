@@ -1526,3 +1526,4 @@ watch(currentAccountId, () => {
   font-weight: 700;
 }
 .share-result__reward img { width: 20px; height: 20px; object-fit: contain; }
+</style>
