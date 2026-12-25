@@ -302,6 +302,7 @@ const expPercent = computed(() => {
   return Math.min(100, Math.max(0, (exp.value / nextLevelExp.value) * 100))
 })
 
+const levelBonusLines = computed<string[]>(() => props.activity?.levelBonusLines ?? [])
 const selectedFood = computed<TravelFoodDto | null>(() => foods.value.find(food => food.id === foodId.value) || null)
 const selectedToy = computed(() => toys.value.find(toy => toy.id === toyId.value) || null)
 /** 服务端 place_max 是单次可投入上限，同时不能超过库存。 */
@@ -648,6 +649,9 @@ function submitInvite() {
         </span>
       </div>
 
+      <div v-if="levelBonusLines.length" class="level-bonus">
+        <span v-for="line in levelBonusLines" :key="line" class="level-bonus__item">{{ line }}</span>
+      </div>
       <dl class="hero__facts">
         <div>
           <dt>宠物</dt>
@@ -1464,6 +1468,19 @@ function submitInvite() {
   align-items: center;
   gap: 9px;
   margin-top: 12px;
+}
+
+.level-bonus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+
+.level-bonus__item {
+  font-size: 10.5px;
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
 }
 .levelbar__lv {
   flex: none;

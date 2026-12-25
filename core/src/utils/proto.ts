@@ -109,6 +109,9 @@ async function loadProto(): Promise<void> {
         'ClaimLetterReply',
         'ClaimSettleRequest',
         'ClaimSettleReply',
+        'TravelLevelBonus',
+        'GetTravelLevelBonusRequest',
+        'GetTravelLevelBonusReply',
     ]) {
         types[`Travel${name}`] = root.lookupType(`gamepb.travelpb.${name}`);
     }

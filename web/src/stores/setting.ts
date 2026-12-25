@@ -23,6 +23,7 @@ export interface AutomationConfig {
   ranch_feed_organic?: boolean
   ranch_feed_organic_stage?: RanchFeedStage
   ranch_clean?: boolean
+  ranch_decor_gift?: boolean
   ranch_stroke?: boolean
   ranch_friend_steal?: boolean
   ranch_friend_produce?: boolean

@@ -24,6 +24,7 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_feed_organic: true,
     ranch_feed_organic_stage: 'near_harvest' as RanchFeedStage,
     ranch_clean: true,
+    ranch_decor_gift: true,
     ranch_stroke: true,
     ranch_friend_steal: true,
     ranch_friend_produce: false,

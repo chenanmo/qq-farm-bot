@@ -514,6 +514,49 @@ function createTravelService(deps: any) {
     }
 
     /**
+     * 游历等级加成（TravelService.GetTravelLevelBonus，2026-12-25 17:09 抓包）。
+     * 空请求；数值为万分比（500 = 5%）。服务不可用或回包缺失时降级为 null，
+     * 不拖垮旅行主流程。
+     */
+    async function readLevelBonus() {
+        try {
+            const reply = await rpc('GetTravelLevelBonus', 'TravelGetTravelLevelBonusRequest', 'TravelGetTravelLevelBonusReply', {}, true);
+            const bonus = reply?.bonus;
+            if (!bonus) return null;
+            return {
+                durationReduce: num(bonus.duration_reduce),
+                baseExpBonus: num(bonus.base_exp_bonus),
+                letterProbBonus: num(bonus.letter_prob_bonus),
+                hiddenRateBonus: num(bonus.hidden_rate_bonus),
+                fatigueReduce: num(bonus.fatigue_reduce),
+                foodCostReduce: num(bonus.food_cost_reduce),
+            };
+        } catch {
+            return null;
+        }
+    }
+
+    /** 加成行按官方顺序展示；万分比换算百分比，0 值隐藏。 */
+    function levelBonusLines(bonus: any): string[] {
+        if (!bonus) return [];
+        const percent = (value: number) => {
+            const p = (Number(value) || 0) / 100;
+            return Number.isInteger(p) ? String(p) : String(Math.round(p * 100) / 100);
+        };
+        const rows: Array<[string, number, string]> = [
+            ['游历时长', bonus.durationReduce, '-'],
+            ['疲劳时间', bonus.fatigueReduce, '-'],
+            ['游历基础经验', bonus.baseExpBonus, '+'],
+            ['宠物来信概率', bonus.letterProbBonus, '+'],
+            ['进入隐藏地点概率', bonus.hiddenRateBonus, '+'],
+            ['食物金币价格', bonus.foodCostReduce, '-'],
+        ];
+        return rows
+            .filter(([, value]) => Number(value) > 0)
+            .map(([label, value, sign]) => `${label} ${sign}${percent(Number(value))}%`);
+    }
+
+    /**
      * 游历日记（TravelService.GetDiaries）。
      *
      * 回包 field 1 是 repeated TravelDiary，2026-12-11「xin1.har」317B 实测一条：
@@ -1070,10 +1113,11 @@ function createTravelService(deps: any) {
         };
         const EMPTY_BOOK: { owned: Set<string>; counts: Map<string, number>; fresh: Set<string>; claimed: Set<number> } =
             { owned: new Set<string>(), counts: new Map<string, number>(), fresh: new Set<string>(), claimed: new Set<number>() };
-        const [data, bagItems, guardDogId, cardQuota, diaries, bookOwned, travelMap] = await batch([
+        const [data, bagItems, guardDogId, levelBonus, cardQuota, diaries, bookOwned, travelMap] = await batch([
             { run: () => readInfo(), fallback: null as any, required: true },
             { run: () => readBagItems(), fallback: [] as any[] },
             { run: needTrip ? () => readGuardDogId() : async () => '', fallback: '' },
+            { run: needTrip ? () => readLevelBonus() : async () => null, fallback: null },
             { run: needMemory ? () => readCardQuota() : async () => null, fallback: null },
             { run: needMemory ? () => readDiaries() : async () => [], fallback: [] as any[] },
             { run: needMemory ? () => readCardBookOwned() : async () => EMPTY_BOOK, fallback: EMPTY_BOOK },
@@ -1159,6 +1203,9 @@ function createTravelService(deps: any) {
             level,
             exp,
             nextLevelExp,
+            /** 游历等级加成（TravelService.GetTravelLevelBonus）；未读到为 null */
+            levelBonus,
+            levelBonusLines: levelBonusLines(levelBonus),
             /** 等级解锁的宠物特长（levels[].unlock_skill_ids） */
             levelSkills: (nextLevel?.unlock_skill_ids == null
                 ? []
