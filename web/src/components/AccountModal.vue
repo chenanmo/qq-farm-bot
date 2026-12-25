@@ -98,7 +98,8 @@ const enhancedConfigured = computed(() => loginSettingsLoaded.value
 const wxSource = ref<'scan' | 'yyb'>('yyb')
 const yybLoading = ref(false)
 const yybSessionId = ref('')
-const yybProduct = ref('pcmgr')
+// 空串表示尚未加载：loadYybProducts 会用服务端保存的 default_product 回填。
+const yybProduct = ref('')
 const YYB_PRODUCT_FALLBACK = [
   { id: 'pcmgr', label: '腾讯电脑管家', description: '默认渠道，独立换票，不经过应用宝回调' },
   { id: 'appstore', label: '应用宝', description: '官方应用宝客户端渠道' },
@@ -177,7 +178,7 @@ async function loadYybProducts() {
         label: String(item.label || item.id || ''),
         description: String(item.description || ''),
       })).filter((item: any) => item.id)
-      const fallback = String(data?.data?.default_product || 'pcmgr')
+      const fallback = String(data?.data?.default_product || 'pcmgr').trim().toLowerCase()
       if (!yybProducts.value.some(item => item.id === yybProduct.value))
         yybProduct.value = yybProducts.value.some(item => item.id === fallback) ? fallback : yybProducts.value[0]!.id
       return
@@ -190,10 +191,23 @@ async function loadYybProducts() {
     yybProduct.value = 'pcmgr'
 }
 
+/** 切换的渠道持久化到服务端登录设置；失败只提示，不阻断重新取码。 */
+async function persistYybProduct(product: string) {
+  try {
+    const { data } = await api.post('/api/wx-login/enhanced/product', { product }, { skipErrorToast: true } as any)
+    if (!data?.ok)
+      throw new Error(getApiErrorMessage(data, 'yyb 扫码渠道保存失败'))
+  }
+  catch (e: any) {
+    wxError.value = `yyb 扫码渠道保存失败：${getApiErrorMessage(e, '请求失败')}`
+  }
+}
+
 function onYybProductChange() {
   if (props.show && activeLoginTab.value === 'wx_qr' && wxSource.value === 'yyb' && enhancedConfigured.value
     && (yybSessionId.value || wxQrUrl.value || yybLoading.value))
     void startYybLogin()
+  void persistYybProduct(yybProduct.value)
 }
 
 function stopYybFlow() {
@@ -986,6 +1000,7 @@ watch(() => props.show, (newVal) => {
     yybStatusLoading.value = false
     yybStatusLoaded.value = false
     wxSource.value = 'yyb'
+    yybProduct.value = ''
     void loadWxChannels()
     void loadYybProducts()
     void loadLoginSettings()

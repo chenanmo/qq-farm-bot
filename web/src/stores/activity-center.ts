@@ -1976,10 +1976,12 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
           ...snapshot.value,
           qingMei: {
             ...qingMei,
-            dailySeed: { ...qingMei.dailySeed, claimed: true },
+            dailySeed: qingMei.dailySeed
+              ? { ...qingMei.dailySeed, claimed: true }
+              : { claimed: true, grantId: '', reward: normalizeItem({}) },
             actions: {
               ...qingMei.actions,
-              claimSeed: { enabled: false, available: false, availabilityKnown: true },
+              claimSeed: { ...qingMei.actions.claimSeed, enabled: false, available: false, availabilityKnown: true },
             },
           },
         }

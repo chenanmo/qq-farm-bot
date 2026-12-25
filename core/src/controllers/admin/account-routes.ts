@@ -463,6 +463,7 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
                     enhancedProtocolToken: body.enhancedProtocolToken,
                     enhancedIntegrationToken: body.enhancedIntegrationToken,
                     enhancedRef: body.enhancedRef,
+                    enhancedProduct: body.enhancedProduct,
                     enhancedTimeoutMs: body.enhancedTimeoutMs,
                     enhancedMinIntervalMs: body.enhancedMinIntervalMs,
                 })

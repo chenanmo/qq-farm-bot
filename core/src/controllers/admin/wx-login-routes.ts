@@ -141,9 +141,26 @@ function mountWxLoginRoutes(app: Application, ctx: AdminContext): void {
         return Math.max(Number(settings.enhancedTimeoutMs) || 0, floorMs);
     }
 
-    // yyb 登录可选的 Enhanced 扫码渠道。
+    // yyb 登录可选的 Enhanced 扫码渠道；default_product 返回登录设置里保存的渠道（无效回落 pcmgr）。
     app.get('/api/wx-login/enhanced/products', (_req, res) => {
-        res.json({ ok: true, data: { products: ENHANCED_QR_PRODUCTS, default_product: ENHANCED_QR_PRODUCT } });
+        const settings = store.getLoginSettings();
+        const saved = String(settings?.enhancedProduct || '').trim().toLowerCase();
+        const defaultProduct = isEnhancedQrProduct(saved) ? saved : ENHANCED_QR_PRODUCT;
+        res.json({ ok: true, data: { products: ENHANCED_QR_PRODUCTS, default_product: defaultProduct } });
+    });
+
+    // 登录弹窗切换 yyb 扫码渠道后持久化：只更新 enhancedProduct，不触碰其它登录设置。
+    app.post('/api/wx-login/enhanced/product', (req, res) => {
+        try {
+            const product = typeof req.body?.product === 'string' ? req.body.product.trim().toLowerCase() : '';
+            if (!isEnhancedQrProduct(product)) {
+                return res.status(400).json({ ok: false, error: '不支持的 yyb 扫码渠道，请重新选择' });
+            }
+            const settings = store.setLoginSettings({ enhancedProduct: product });
+            res.json({ ok: true, data: { product: settings.enhancedProduct } });
+        } catch (error: any) {
+            enhancedErrorResponse(res, error);
+        }
     });
 
     // yyb 登录：由 Enhanced 生成并托管扫码，确认后 Enhanced 自动保存账号。
@@ -154,12 +171,14 @@ function mountWxLoginRoutes(app: Application, ctx: AdminContext): void {
         if (requestedProduct && !isEnhancedQrProduct(requestedProduct)) {
             return res.status(400).json({ ok: false, error: '不支持的 yyb 扫码渠道，请重新选择' });
         }
+        // 未传 product 时回落登录设置里保存的渠道，而不是硬编码 pcmgr。
+        const savedProduct = String(settings.enhancedProduct || '').trim().toLowerCase();
         try {
             const result = await createEnhancedQr({
                 baseUrl: settings.enhancedBaseUrl,
                 protocolToken: settings.enhancedProtocolToken,
                 timeoutMs: qrTimeout(settings, 50_000),
-                product: requestedProduct || ENHANCED_QR_PRODUCT,
+                product: requestedProduct || (isEnhancedQrProduct(savedProduct) ? savedProduct : ENHANCED_QR_PRODUCT),
             });
             wxLoginRouteLogger.info('yyb 建码成功', {
                 event: 'enhanced_qr_created',

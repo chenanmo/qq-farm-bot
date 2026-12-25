@@ -52,6 +52,7 @@ const DEFAULT_LOGIN_SETTINGS: LoginSettings = {
     enhancedProtocolToken: '',
     enhancedIntegrationToken: '',
     enhancedRef: '',
+    enhancedProduct: 'pcmgr',
     enhancedTimeoutMs: 15000,
     enhancedMinIntervalMs: 3000,
 };
@@ -682,6 +683,9 @@ function loadGlobalConfig(): void {
                     enhancedRef: typeof data.loginSettings.enhancedRef === 'string'
                         ? data.loginSettings.enhancedRef.trim()
                         : DEFAULT_LOGIN_SETTINGS.enhancedRef,
+                    enhancedProduct: typeof data.loginSettings.enhancedProduct === 'string'
+                        ? data.loginSettings.enhancedProduct.trim().toLowerCase()
+                        : DEFAULT_LOGIN_SETTINGS.enhancedProduct,
                     enhancedTimeoutMs: Number.isFinite(Number(data.loginSettings.enhancedTimeoutMs)) && Number(data.loginSettings.enhancedTimeoutMs) > 0
                         ? Number(data.loginSettings.enhancedTimeoutMs)
                         : DEFAULT_LOGIN_SETTINGS.enhancedTimeoutMs,

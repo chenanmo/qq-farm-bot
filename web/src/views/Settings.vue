@@ -420,7 +420,7 @@ function setBagSeedLandTypes(seedId: number, types: string[]) {
   localStrategySettings.value.bagSeedLandTypes = next
 }
 
-function setBagSeedDefaultLandTypes(types: string[]) {
+function setBagSeedDefaultLandTypes(types: (string | number)[]) {
   // 不勾或勾满全部类型都等价于不限制，统一存空数组。
   const normalized = fertilizerLandTypeOptions
     .map(option => option.value)
@@ -1406,6 +1406,7 @@ const localLoginSettings = ref({
   enhancedIntegrationToken: '',
   enhancedIntegrationTokenSet: false,
   enhancedRef: '',
+  enhancedProduct: 'pcmgr',
   enhancedTimeoutMs: 15000,
 })
 const enhancedTesting = ref(false)
@@ -1453,6 +1454,9 @@ function normalizeLoginSettings(source: any) {
     enhancedIntegrationToken: masked(integrationToken) ? '' : integrationToken.trim(),
     enhancedIntegrationTokenSet: masked(integrationToken),
     enhancedRef: typeof source?.enhancedRef === 'string' ? source.enhancedRef.trim() : '',
+    enhancedProduct: typeof source?.enhancedProduct === 'string' && source.enhancedProduct.trim()
+      ? source.enhancedProduct.trim().toLowerCase()
+      : 'pcmgr',
     enhancedTimeoutMs: Number(source?.enhancedTimeoutMs) > 0 ? Number(source.enhancedTimeoutMs) : 15000,
   }
 }

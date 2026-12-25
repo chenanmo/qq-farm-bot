@@ -11,6 +11,8 @@ export interface Account {
   avatar?: string
   platform?: string
   running?: boolean
+  enhancedRef?: string
+  enhancedOpenid?: string
   // Add other fields as discovered
 }
 

@@ -25,6 +25,7 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
 | `enhancedProtocolToken` | `''` | 调 `/wxapp/getCode` 与 `/wx/qrcodeauth` 的令牌 |
 | `enhancedIntegrationToken` | `''` | 调 `/integration/accounts` 的令牌（账号列表/存活检测） |
 | `enhancedRef` | `''` | 默认账号 ref（数字 ID 优先，否则 OpenID） |
+| `enhancedProduct` | `pcmgr` | yyb 默认扫码渠道（pcmgr/appstore/gameassist/ldplayer/qbbrowser）；登录弹窗切换后持久化，重启保留 |
 | `enhancedTimeoutMs` | `15000` | 普通请求超时；扫码轮询/确认会按需要放宽 |
 | `enhancedMinIntervalMs` | `3000` | 同一 ref 的最小取码间隔 |
 
@@ -46,12 +47,12 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
 
 二维码以 base64 data URI 返回，浏览器不会去请求 Enhanced 的图片地址。若 Enhanced 只返回 `image_url`（部分版本不返回 `image_base64`），后端会带 protocol token 下载图片再转 base64；两者都没有时错误里会列出实际返回字段，便于核对 Enhanced 版本。
 
-建码请求默认携带 `product=pcmgr`（腾讯电脑管家扫码渠道）：Enhanced v0.3.22 的 `appstore` 渠道在 `pcyyb_oauth` 回调仍可能返回 403 `-107`（设备标识无效或未登记），`pcmgr` 走独立换票接口，不经过 `pcyyb_oauth`。登录弹窗中选择「yyb登录」时可在「yyb 扫码渠道」下拉切换 `pcmgr` / `appstore` / `gameassist` / `ldplayer` / `qbbrowser`，由后端通过 `GET /api/wx-login/enhanced/products` 返回渠道列表，并在建码时校验白名单。
+建码请求默认携带 `product`（取登录设置 `enhancedProduct`，出厂默认 `pcmgr` 腾讯电脑管家扫码渠道）：Enhanced v0.3.22 的 `appstore` 渠道在 `pcyyb_oauth` 回调仍可能返回 403 `-107`（设备标识无效或未登记），`pcmgr` 走独立换票接口，不经过 `pcyyb_oauth`。登录弹窗中选择「yyb登录」时可在「yyb 扫码渠道」下拉切换 `pcmgr` / `appstore` / `gameassist` / `ldplayer` / `qbbrowser`，由后端通过 `GET /api/wx-login/enhanced/products` 返回渠道列表（`default_product` 即登录设置里保存的渠道），并在建码时校验白名单；切换后通过 `POST /api/wx-login/enhanced/product` 持久化到登录设置，下次打开弹窗或刷新页面时下拉显示切换后的渠道，未切换时仍为 `pcmgr`。
 
 ## 4. 登录流程
 
 1. 微信扫码登录默认选中「yyb登录」（未配置 Enhanced 时自动回退为原生微信扫码，yyb 选项禁用并提示去设置）。
-2. 新建账号或未绑定 YYB 的账号选择 yyb 扫码渠道（默认 `pcmgr` 腾讯电脑管家）后，后端建码，前端展示二维码，每 1.2 秒轮询一次；编辑已绑定账号时先查询 Enhanced 账号状态，只有 Enhanced 明确返回 `expired` / `session_only` 或用户手动点击「刷新二维码」才重新建码。
+2. 新建账号或未绑定 YYB 的账号选择 yyb 扫码渠道（默认取登录设置 `enhancedProduct`，出厂默认 `pcmgr` 腾讯电脑管家；弹窗内切换会持久化）后，后端建码，前端展示二维码，每 1.2 秒轮询一次；编辑已绑定账号时先查询 Enhanced 账号状态，只有 Enhanced 明确返回 `expired` / `session_only` 或用户手动点击「刷新二维码」才重新建码。
 3. 状态：`pending` 等待扫码、`scanned` 已扫码待确认、`authorized`（含 Enhanced 的 `confirmed` 归一）已授权、`cancelled/expired` 失效。
 4. `authorized` 后后端调用 confirm，Enhanced 返回账号 `{ id, openid, nickname, status }`。
 5. 后端用 `ref=id` 调 `/wxapp/getCode` 取农场 Code。
@@ -77,6 +78,8 @@ yyb 登录让本项目把微信扫码交给用户自建的 [YYB-Go-Enhanced](htt
 | POST | `/api/wx-login/enhanced/qr/:sid/cancel` | 取消会话 |
 | POST | `/api/wx-login/enhanced/code` | 按 ref 获取微信小程序 Code |
 | GET | `/api/wx-login/enhanced/accounts` | 账号列表与存活状态 |
+| GET | `/api/wx-login/enhanced/products` | yyb 扫码渠道列表；`default_product` 为登录设置保存的渠道 |
+| POST | `/api/wx-login/enhanced/product` | 持久化登录弹窗切换的 yyb 扫码渠道（只更新 `enhancedProduct`） |
 | POST | `/api/wx-login/enhanced/test` | 测试地址/令牌 |
 
 取码示例：

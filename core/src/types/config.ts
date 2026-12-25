@@ -194,6 +194,8 @@ export interface LoginSettings {
   enhancedIntegrationToken: string;
   /** 默认账号 ref：纯数字按账号 ID/UIN，否则按 OpenID。 */
   enhancedRef: string;
+  /** yyb 默认扫码渠道（pcmgr/appstore/gameassist/ldplayer/qbbrowser）；登录弹窗切换后持久化。 */
+  enhancedProduct: string;
   enhancedTimeoutMs?: number;
   /** 同一 ref 的最小取码间隔。 */
   enhancedMinIntervalMs?: number;

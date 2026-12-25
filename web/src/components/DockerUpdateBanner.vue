@@ -7,7 +7,7 @@ import { useDockerUpdateStore } from '@/stores/docker-update'
 
 
 const dockerUpdateStore = useDockerUpdateStore()
-const { status, actionBusy, error, showHostPrompt, hostBusy, appBusy } = storeToRefs(dockerUpdateStore)
+const { status, actionBusy, error, showHostPrompt, appBusy } = storeToRefs(dockerUpdateStore)
 const confirmOpen = ref(false)
 
 const hostUpgrading = computed(() => Boolean(status.value?.host.upgrading))

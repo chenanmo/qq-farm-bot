@@ -6,6 +6,8 @@ export {};
 const { DEFAULT_CLIENT_VERSION, DEFAULT_WX_CLIENT_VERSION, DEFAULT_TIME_ZONE, normalizeTimeZone, resolveClientVersionUpdatedAt } = require('../../config/config');
 
 const sharedState = require('./shared-state');
+// yyb 扫码渠道白名单校验；enhanced-provider 只依赖 axios，不会形成循环依赖。
+const { isEnhancedQrProduct } = require('../../services/wx-login/enhanced-provider');
 
 const {
     DEFAULT_OFFLINE_REMINDER,
@@ -76,6 +78,8 @@ function normalizePositiveInt(value: unknown, fallback: number, min: number): nu
 
 function normalizeLoginSettings(input: unknown): LoginSettings {
     const src: Record<string, any> = (input && typeof input === 'object') ? input as Record<string, any> : {};
+    // yyb 扫码渠道：trim + 小写后必须命中白名单，否则回落默认 pcmgr。
+    const enhancedProduct = String(src.enhancedProduct || '').trim().toLowerCase();
     return {
         wechatQrLogin: typeof src.wechatQrLogin === 'boolean' ? src.wechatQrLogin : DEFAULT_LOGIN_SETTINGS.wechatQrLogin,
         qqQrLogin: typeof src.qqQrLogin === 'boolean' ? src.qqQrLogin : DEFAULT_LOGIN_SETTINGS.qqQrLogin,
@@ -86,6 +90,7 @@ function normalizeLoginSettings(input: unknown): LoginSettings {
         enhancedProtocolToken: typeof src.enhancedProtocolToken === 'string' ? src.enhancedProtocolToken.trim() : DEFAULT_LOGIN_SETTINGS.enhancedProtocolToken,
         enhancedIntegrationToken: typeof src.enhancedIntegrationToken === 'string' ? src.enhancedIntegrationToken.trim() : DEFAULT_LOGIN_SETTINGS.enhancedIntegrationToken,
         enhancedRef: typeof src.enhancedRef === 'string' ? src.enhancedRef.trim() : DEFAULT_LOGIN_SETTINGS.enhancedRef,
+        enhancedProduct: isEnhancedQrProduct(enhancedProduct) ? enhancedProduct : DEFAULT_LOGIN_SETTINGS.enhancedProduct,
         enhancedTimeoutMs: normalizePositiveInt(src.enhancedTimeoutMs, DEFAULT_LOGIN_SETTINGS.enhancedTimeoutMs || 15000, 1000),
         enhancedMinIntervalMs: normalizePositiveInt(src.enhancedMinIntervalMs, DEFAULT_LOGIN_SETTINGS.enhancedMinIntervalMs || 3000, 0),
     };
