@@ -222,56 +222,18 @@ test('看广告刷新：1044006 映射为广告不可用并标记为预期错误
     }
 });
 
-test('广告不可用后本周期不再重试，自动购买照常执行', async () => {
+test('自动领取：当前轮次只领一次，轮次变化后重新领，且不再看广告刷新', async () => {
     const fs = require('node:fs');
     const os = require('node:os');
-    const { getSystemDateKey } = require('../dist/utils/utils');
-    const filePath = path.join(os.tmpdir(), `rare-shop-ad-unavailable-${process.pid}-${Date.now()}.json`);
-    const dateKey = getSystemDateKey();
+    const filePath = path.join(os.tmpdir(), `rare-shop-cycle-${process.pid}-${Date.now()}.json`);
     fs.rmSync(filePath, { force: true });
-    const nextRefreshTime = 1797608400;
-    const shop = {
-        nextRefreshTime,
-        goods: [
-            { index: 1, remaining: 1, totalLimit: 1, reward: { id: 21353, name: '紫薇种子' }, price: { id: 1001, name: '金币', count: 100, balance: 1000 }, available: true, affordable: true },
-        ],
-    };
-    let refreshCalls = 0;
-    const common = {
-        automation: { rare_shop_auto_refresh: true, rare_shop_allow_gold: true, rare_shop_allow_diamond: false },
-        accountId: 'test',
-        filePath,
-        getShop: async () => shop,
-        refresh: async () => {
-            refreshCalls++;
-            throw Object.assign(new Error('广告未观看完成，自动刷新暂不可用'), { code: 'RARE_SHOP_AD_UNAVAILABLE' });
-        },
-        buy: async () => ({ purchase: { reward: { name: '种子', count: 1 } } }),
-    };
-
-    await rareAuto.checkRareShopTick(common);
-    await rareAuto.checkRareShopTick({ ...common, buy: async () => { throw new Error('已售罄'); } });
-    assert.equal(refreshCalls, 1, '广告不可用后同一轮次只尝试一次');
-    const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    assert.equal(saved.test.refreshed, true, '不可用状态应落盘，避免 30 分钟轮询反复重试');
-    fs.rmSync(filePath, { force: true });
-});
-
-test('本周期次数已用完不再重试，自动购买照常执行', async () => {
-    const fs = require('node:fs');
-    const os = require('node:os');
-    const { getSystemDateKey } = require('../dist/utils/utils');
-    const filePath = path.join(os.tmpdir(), `rare-shop-ad-period-used-${process.pid}-${Date.now()}.json`);
-    const dateKey = getSystemDateKey();
-    fs.rmSync(filePath, { force: true });
-    const nextRefreshTime = 1797604800;
+    const nextRefreshTime = 1797608400; // 秒
     const shop = {
         nextRefreshTime,
         goods: [
             { index: 1, remaining: 2, totalLimit: 2, reward: { id: 21353, name: '紫薇种子' }, price: { id: 1001, name: '金币', count: 100, balance: 1000 }, available: true, affordable: true },
         ],
     };
-    const refreshError = Object.assign(new Error('period used'), { code: 'RARE_SHOP_AD_PERIOD_USED' });
     let refreshCalls = 0;
     const buyCalls = [];
     const common = {
@@ -279,10 +241,7 @@ test('本周期次数已用完不再重试，自动购买照常执行', async ()
         accountId: 'test',
         filePath,
         getShop: async () => shop,
-        refresh: async () => {
-            refreshCalls++;
-            throw refreshError;
-        },
+        refresh: async () => { refreshCalls++; return shop; },
         buy: async (index, count) => {
             buyCalls.push([index, count]);
             return { purchase: { reward: { name: '种子', count } } };
@@ -290,36 +249,65 @@ test('本周期次数已用完不再重试，自动购买照常执行', async ()
     };
 
     const first = await rareAuto.checkRareShopTick(common);
-    assert.equal(first.refreshed, false);
-    assert.deepEqual(buyCalls, [[1, 2]], '刷新次数用完不影响自动购买');
+    assert.deepEqual(buyCalls, [[1, 2]], '登录后领取当前货架整格');
+    assert.equal(first.nextRefreshTime, nextRefreshTime * 1000, 'nextRefreshTime 统一为毫秒');
+    assert.equal(first.refreshed, undefined, '不再走广告刷新状态');
 
     const second = await rareAuto.checkRareShopTick(common);
-    assert.equal(second.refreshed, false);
-    assert.equal(refreshCalls, 1, '本周期只尝试一次');
-    assert.deepEqual(buyCalls, [[1, 2]], '已购买的货架不重复买');
+    assert.deepEqual(buyCalls, [[1, 2]], '同一轮次重复触发不重复买');
+
+    // 服务端轮次变化（下一架货架）后，重新允许领取。
+    const nextCycleShop = { ...shop, nextRefreshTime: nextRefreshTime + 4 * 24 * 3600 };
+    const third = await rareAuto.checkRareShopTick({ ...common, getShop: async () => nextCycleShop });
+    assert.deepEqual(buyCalls, [[1, 2], [1, 2]], '新轮次重新领取');
+    assert.equal(refreshCalls, 0, '自动流程不再看广告刷新');
 
     const saved = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    assert.equal(saved.test.refreshed, true, '已用完状态应落盘，防止 30 分钟轮询反复重试');
-    assert.equal(saved.test.cycleKey, `next:${nextRefreshTime}`);
-
-    // 同一自然日但服务端轮次 nextRefreshTime 变化后，应允许新一期再刷新。
-    const nextCycleShop = { ...shop, nextRefreshTime: nextRefreshTime + 3 * 24 * 3600 };
-    const third = await rareAuto.checkRareShopTick({
-        ...common,
-        getShop: async () => nextCycleShop,
-        refresh: async () => ({ ...nextCycleShop, status: 2 }),
-    });
-    assert.equal(third.refreshed, true, '新轮次应重新允许刷新');
+    assert.equal(saved.test.refreshed, undefined, '状态不再记录广告刷新');
+    assert.deepEqual(saved.test.bought, [rareAuto.slotKey(nextCycleShop.goods[0])]);
     fs.rmSync(filePath, { force: true });
 });
 
-test('每日一次：同日已刷新不再刷新，买过的货架不重复买', () => {
+test('关闭自动领取时直接跳过，不读货架', async () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const filePath = path.join(os.tmpdir(), `rare-shop-disabled-${process.pid}-${Date.now()}.json`);
+    fs.rmSync(filePath, { force: true });
+    let shopCalls = 0;
+    const result = await rareAuto.checkRareShopTick({
+        automation: { rare_shop_auto_refresh: false },
+        accountId: 'test',
+        filePath,
+        getShop: async () => { shopCalls++; return { goods: [] }; },
+        buy: async () => assert.fail('关闭时不应购买'),
+    });
+    assert.equal(result.skipped, 'disabled');
+    assert.equal(result.nextRefreshTime, 0);
+    assert.equal(shopCalls, 0);
+    fs.rmSync(filePath, { force: true });
+});
+
+test('resolveNextCycleDelayMs：未来按刷新+buffer，过期/缺失按重试', () => {
+    const nowMs = 1_800_000_000_000;
+    const futureSec = Math.floor(nowMs / 1000) + 3600;
+    assert.equal(rareAuto.resolveNextCycleDelayMs(futureSec, nowMs), 3600 * 1000 + 30_000, '秒级 nextRefreshTime');
+    assert.equal(rareAuto.resolveNextCycleDelayMs(nowMs + 3600 * 1000, nowMs), 3600 * 1000 + 30_000, '毫秒级 nextRefreshTime');
+    assert.equal(rareAuto.resolveNextCycleDelayMs(nowMs + 1000, nowMs), 31_000, '刚过刷新点至少等 buffer');
+    assert.equal(rareAuto.resolveNextCycleDelayMs(nowMs - 1000, nowMs), rareAuto.CYCLE_RETRY_MS, '已过期按重试');
+    assert.equal(rareAuto.resolveNextCycleDelayMs(0, nowMs), rareAuto.CYCLE_RETRY_MS, '缺失按重试');
+    assert.equal(rareAuto.resolveNextCycleDelayMs(null, nowMs), rareAuto.CYCLE_RETRY_MS);
+    assert.ok(rareAuto.CYCLE_BUFFER_MS >= 30_000, 'buffer 至少 30 秒');
+    assert.ok(rareAuto.resolveNextCycleDelayMs(Date.now() + 3600 * 1000) > 0, '默认 now 可用');
+});
+
+test('每轮次一次：同轮次买过的格子不再买，旧状态按自然日兼容', () => {
     const auto = {
         rare_shop_auto_refresh: true,
         rare_shop_allow_gold: true,
         rare_shop_allow_diamond: false,
     };
     const shop = {
+        nextRefreshTime: 1797608400,
         goods: [
             { index: 1, reward: { id: 20304, count: 4 }, price: { id: 1001, count: 40000 }, available: true, affordable: true },
             { index: 2, reward: { id: 29003, count: 1 }, price: { id: 1004, count: 12 }, available: true, affordable: true },
@@ -327,24 +315,26 @@ test('每日一次：同日已刷新不再刷新，买过的货架不重复买',
     };
     const dateKey = '2026-12-04';
     const first = rareAuto.decideRareShopTick(shop, auto, rareAuto.emptyState(), dateKey);
-    assert.equal(first.shouldRefresh, true);
+    assert.equal(first.cycleKey, `next:${shop.nextRefreshTime}`);
     assert.deepEqual(first.buyCandidates.map(item => item.index), [1], '默认不花钻石');
 
     const state = rareAuto.normalizeState({
         date: dateKey,
-        refreshed: true,
+        cycleKey: first.cycleKey,
         bought: [rareAuto.slotKey(shop.goods[0])],
-    }, dateKey);
+    }, dateKey, first.cycleKey);
     const second = rareAuto.decideRareShopTick(shop, auto, state, dateKey);
-    assert.equal(second.shouldRefresh, false, '同日只允许刷新一次');
-    assert.equal(second.buyCandidates.length, 0, '已购买的货架不再重复买');
+    assert.equal(second.buyCandidates.length, 0, '已购买的格子不再重复买');
+
+    // 旧状态没有 cycleKey：按自然日兼容，不误判为新轮次。
+    const legacy = rareAuto.normalizeState({ date: dateKey, bought: [rareAuto.slotKey(shop.goods[0])] }, dateKey);
+    assert.deepEqual(legacy.bought, [rareAuto.slotKey(shop.goods[0])]);
 
     const disabled = rareAuto.decideRareShopTick(shop, { ...auto, rare_shop_auto_refresh: false }, rareAuto.emptyState(), dateKey);
     assert.equal(disabled.skipped, 'disabled');
-    assert.equal(disabled.shouldRefresh, false);
 });
 
-test('每日自动化：按剩余颗数买整格，余额不足时按余额压数量', async () => {
+test('自动领取：按剩余颗数买整格，余额不足时按余额压数量', async () => {
     const fs = require('node:fs');
     const os = require('node:os');
     const { getSystemDateKey } = require('../dist/utils/utils');
@@ -399,15 +389,14 @@ test('执行时段历史 false 归一为不限时段，错峰 0 不被折成 fal
     assert.equal(valid.rare_shop_stagger_minutes, 12);
 });
 
-test('执行时段：到点前 waiting，到点后才允许刷新与购买', async () => {
+test('旧执行时段/错峰配置不再门槛化：任意时刻都直接领取', async () => {
     const fs = require('node:fs');
     const os = require('node:os');
-    const { getSystemDateKey } = require('../dist/utils/utils');
-    const filePath = path.join(os.tmpdir(), `rare-shop-time-${process.pid}-${Date.now()}.json`);
-    const dateKey = getSystemDateKey();
-    fs.writeFileSync(filePath, JSON.stringify({ test: { date: '', refreshed: false, refreshedAt: 0, bought: [] } }));
+    const filePath = path.join(os.tmpdir(), `rare-shop-legacy-time-${process.pid}-${Date.now()}.json`);
+    fs.rmSync(filePath, { force: true });
 
     const shop = {
+        nextRefreshTime: 1797608400,
         goods: [
             { index: 1, remaining: 2, totalLimit: 2, reward: { id: 21353, name: '紫薇种子' }, price: { id: 1001, name: '金币', count: 100, balance: 1000 }, available: true, affordable: true },
         ],
@@ -416,37 +405,27 @@ test('执行时段：到点前 waiting，到点后才允许刷新与购买', asy
         rare_shop_auto_refresh: true,
         rare_shop_allow_gold: true,
         rare_shop_allow_diamond: false,
-        rare_shop_execute_time: '08:00',
-        rare_shop_stagger_minutes: 0,
+        rare_shop_execute_time: '23:59',
+        rare_shop_stagger_minutes: 59,
     };
     const calls = [];
-    const runAt = async (nowMinutes) => {
-        const options = {
-            automation,
-            accountId: 'test',
-            filePath,
-            getShop: async () => shop,
-            refresh: async () => shop,
-            buy: async (index, count) => {
-                calls.push([nowMinutes, index, count]);
-                return { purchase: { reward: { name: '种子', count } } };
-            },
-        };
-        // checkRareShopTick 内部用系统时钟判断，这里直接测决策函数的分支，再单独验证 resolve。
-        return rareAuto.decideRareShopTick(shop, automation, rareAuto.emptyState(), dateKey, { accountId: 'test', nowMinutes });
-    };
+    const result = await rareAuto.checkRareShopTick({
+        automation,
+        accountId: 'test',
+        filePath,
+        getShop: async () => shop,
+        buy: async (index, count) => {
+            calls.push([index, count]);
+            return { purchase: { reward: { name: '种子', count } } };
+        },
+    });
+    assert.equal(result.skipped, undefined, '不再因执行时刻 waiting');
+    assert.deepEqual(calls, [[1, 2]], '旧配置不影响立即领取');
 
-    assert.equal(rareAuto.resolveExecuteMinutes(automation, 'test'), 480, '08:00 无错峰 = 480');
-    const before = await runAt(479);
-    assert.equal(before.skipped, 'waiting');
-    assert.equal(before.buyCandidates.length, 0, '到点前不产生购买候选');
-    const at = await runAt(480);
-    assert.equal(at.skipped, undefined);
-    assert.equal(at.buyCandidates.length, 1, '到点后恢复购买候选');
-    assert.equal(at.shouldRefresh, true);
-
-    const staggered = rareAuto.resolveExecuteMinutes({ ...automation, rare_shop_stagger_minutes: 10 }, 'test');
-    assert.ok(staggered >= 480 && staggered <= 490, '错峰落在 0~10 分钟内');
+    // 决策函数也不再接受 nowMinutes 门槛。
+    const decision = rareAuto.decideRareShopTick(shop, automation, rareAuto.emptyState(), '2026-12-04', { accountId: 'test', nowMinutes: 0 });
+    assert.equal(decision.skipped, undefined);
+    assert.equal(decision.buyCandidates.length, 1);
 
     fs.rmSync(filePath, { force: true });
 });

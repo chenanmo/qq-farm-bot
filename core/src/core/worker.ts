@@ -716,7 +716,8 @@ async function runStartupSequence(canContinue: () => boolean = () => loginReady)
     }
 }
 
-const RARE_SHOP_CHECK_PHASE_MS = 7 * 60 * 1000;
+// 登录后先等 5 秒再领当前货架，避开登录初始化期的请求高峰。
+const RARE_SHOP_INITIAL_DELAY_MS = 5 * 1000;
 // 凌晨捣乱单轮兜底：模块内部有 running 标志，即使旧轮次被判定超时也会自己退出。
 const BAD_NIGHT_ROUND_TIMEOUT_MS = 30 * 60 * 1000;
 // 狗粮检查：登录后检查一次，之后每天早上 08:00 再检查一次。
@@ -724,7 +725,8 @@ const DOG_FOOD_INITIAL_DELAY_MS = 60 * 1000;
 const DOG_FOOD_MORNING_MINUTES = 8 * 60;
 
 function stopRareShopTimer(): void {
-    workerScheduler.clear('rare_shop_interval');
+    workerScheduler.clear('rare_shop_initial');
+    workerScheduler.clear('rare_shop_cycle');
     workerScheduler.clear('rare_shop_after_save');
 }
 
@@ -735,24 +737,44 @@ function runRareShopTick(): Promise<void> {
         checkRareShopTick,
     } = require('../services/rare-shop-auto');
     if (!isRareShopAutomationEnabled(getAutomation())) return Promise.resolve();
-    // 稀有商店自动刷新/购买是低频后台任务，降到最低班次。
+    // 初始领取定时器已经触发过，清掉避免重复排程。
+    workerScheduler.clear('rare_shop_initial');
+    // 稀有商店自动领取是低频后台任务，降到最低班次。
     return runWithRequestClass('background', () => checkRareShopTick()).then((result: any) => {
         if (result.notifications?.length) {
             sendToMaster({ type: 'push_notify', candidates: result.notifications });
         }
+        scheduleRareShopCycle(result?.nextRefreshTime);
+    }, () => {
+        // 读取/购买失败也按重试间隔再试，避免整轮错过。
+        scheduleRareShopCycle(0);
+    });
+}
+
+/** 按服务端下次货架刷新时间安排下一次领取；已过期或缺失时按重试间隔。 */
+function scheduleRareShopCycle(nextRefreshTime: unknown): void {
+    const {
+        isRareShopAutomationEnabled,
+        resolveNextCycleDelayMs,
+    } = require('../services/rare-shop-auto');
+    if (!loginReady || !isRareShopAutomationEnabled(getAutomation())) return;
+    workerScheduler.clear('rare_shop_cycle');
+    const delayMs = resolveNextCycleDelayMs(nextRefreshTime, getServerTimeSec() * 1000);
+    workerScheduler.setTimeoutTask('rare_shop_cycle', delayMs, () => {
+        runExclusiveAutomationTask('rare_shop', runRareShopTick).catch(() => null);
     });
 }
 
 function startRareShopTimer(): void {
     const {
         isRareShopAutomationEnabled,
-        RARE_SHOP_CHECK_INTERVAL_MS,
     } = require('../services/rare-shop-auto');
     stopRareShopTimer();
     if (!loginReady || !isRareShopAutomationEnabled(getAutomation())) return;
-    workerScheduler.setIntervalTask('rare_shop_interval', RARE_SHOP_CHECK_INTERVAL_MS, () => {
+    // 新登录后先领一次当前货架；之后的领取由 scheduleRareShopCycle 按服务端刷新时间安排。
+    workerScheduler.setTimeoutTask('rare_shop_initial', RARE_SHOP_INITIAL_DELAY_MS, () => {
         runExclusiveAutomationTask('rare_shop', runRareShopTick).catch(() => null);
-    }, { phaseMs: RARE_SHOP_CHECK_PHASE_MS });
+    });
 }
 
 function startBusinessLoops(): void {
