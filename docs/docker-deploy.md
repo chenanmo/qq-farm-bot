@@ -105,7 +105,7 @@ UPDATER_IMAGE=你的DockerHub用户名/qqfarm-updater:latest
 
 ### 3. 触发镜像构建
 
-- 合并或推送到 `master` 后会自动触发 workflow；
+- 推送到 `feat/docker-deploy` 分支后会自动触发 workflow；
 - 也可以打开仓库 **Actions** → **Build and push Docker images** → **Run workflow** 手动触发（可勾选 `force_host` 强制重建 host 镜像）。
 
 构建完成后，在 Docker Hub 账号下应能看到：
@@ -121,7 +121,7 @@ UPDATER_IMAGE=你的DockerHub用户名/qqfarm-updater:latest
 
 ## 自动构建与推送镜像
 
-`.github/workflows/docker-publish.yml` 在推送到 `master` 时自动执行：
+`.github/workflows/docker-publish.yml` 在推送到 `feat/docker-deploy` 分支时自动执行：
 
 - 构建并推送 `qqfarm-app:latest` 和 `sha-<短提交>`
 - 构建并推送 `qqfarm-updater:latest` 和 `sha-<短提交>`

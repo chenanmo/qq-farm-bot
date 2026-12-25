@@ -2,7 +2,7 @@ name: Build and push Docker images
 
 on:
   push:
-    branches: [master]
+    branches: [feat/docker-deploy]
   workflow_dispatch:
     inputs:
       force_host:
