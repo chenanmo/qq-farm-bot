@@ -341,34 +341,6 @@ const ranchFeedStages = [
 
         <section class="farm-card rounded-2xl p-4">
           <div class="mb-4 flex items-start gap-3">
-            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-900/25 dark:text-emerald-400">
-              <span class="i-carbon-chemistry text-xl" />
-            </div>
-            <div>
-              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
-                琼酿换万金
-              </h4>
-              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                每天自动领取黑布林种子；有黑布林时自动完成三轮酿造并分享出售
-              </p>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div class="automation-setting-item">
-              <BaseSwitch v-model="settings.automation.qingmei_auto_claim_seed" class="automation-setting-item" label="每天自动领取黑布林种子" />
-            </div>
-            <div class="automation-setting-item">
-              <BaseSwitch v-model="settings.automation.qingmei_auto_brew_sell" class="automation-setting-item" label="自动三轮酿造并在分享后出售" />
-            </div>
-          </div>
-          <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
-            10 分钟检查一次；黑布林种子按天领取，领过不会重复发请求。有黑布林时自动全选投入，逐轮酿造至第 3 轮后执行分享并以 1.5 倍奖励出售；若上次中途中断，会从当前轮次继续完成。
-          </p>
-        </section>
-
-        <section class="farm-card rounded-2xl p-4">
-          <div class="mb-4 flex items-start gap-3">
             <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-900/25 dark:text-sky-400">
               <span class="i-carbon-earth text-xl" />
             </div>

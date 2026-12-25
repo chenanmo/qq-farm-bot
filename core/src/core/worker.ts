@@ -21,7 +21,6 @@ const { isRanchMarketEnabled, RANCH_MARKET_SWITCH_BY_CURRENCY } = require('../co
 const { createScheduler, getSchedulerRegistrySnapshot } = require('../services/scheduler');
 const { isRareShopAutomationEnabled } = require('../services/rare-shop-auto');
 const { startTravelTimer } = require('../services/travel-auto');
-const { createQingMeiAutomation, isQingMeiAutomationEnabled, QINGMEI_CHECK_INTERVAL_MS } = require('../services/qingmei-auto');
 const { checkDailyShareStatus, getShareDailyState } = require('../services/share');
 const { refreshActivityWindows } = require('../services/activity-windows');
 const { resetSessionGains, recordOperation, initStatsWithPersistence, saveStats } = require('../services/stats');
@@ -718,8 +717,6 @@ async function runStartupSequence(canContinue: () => boolean = () => loginReady)
 }
 
 const RARE_SHOP_CHECK_PHASE_MS = 7 * 60 * 1000;
-// 琼酿换万金 10 分钟一轮，相位取 46 分钟，避开节令/神秘商人/稀有商店/旅行的到期时刻。
-const QINGMEI_CHECK_PHASE_MS = 46 * 60 * 1000;
 // 凌晨捣乱单轮兜底：模块内部有 running 标志，即使旧轮次被判定超时也会自己退出。
 const BAD_NIGHT_ROUND_TIMEOUT_MS = 30 * 60 * 1000;
 // 狗粮检查：登录后检查一次，之后每天早上 08:00 再检查一次。
@@ -758,62 +755,6 @@ function startRareShopTimer(): void {
     }, { phaseMs: RARE_SHOP_CHECK_PHASE_MS });
 }
 
-let qingMeiAutomation: any = null;
-
-async function runQingMeiTick(): Promise<void> {
-    if (!loginReady) return;
-    const automation = getAutomation() || {};
-    if (!isQingMeiAutomationEnabled(automation)) return;
-    if (!qingMeiAutomation) {
-        const {
-            getCurrentQingMeiActivity,
-            claimQingMeiDailySeed,
-            startQingMeiBrew,
-            continueQingMeiBrew,
-            settleQingMeiBrew,
-        } = require('../services/activity-center');
-        const { getServerTimeSec } = require('../utils/utils');
-        qingMeiAutomation = createQingMeiAutomation({
-            getActivity: getCurrentQingMeiActivity,
-            claimSeed: claimQingMeiDailySeed,
-            startBrew: (ingredients: Array<{ uid: string, count: number }>) => startQingMeiBrew(ingredients),
-            continueBrew: continueQingMeiBrew,
-            settleBrew: settleQingMeiBrew,
-            getServerTimeSec,
-            log,
-        });
-    }
-    try {
-        await qingMeiAutomation.runQingMeiAutomation({
-            claimSeed: automation.qingmei_auto_claim_seed === true,
-            brewSell: automation.qingmei_auto_brew_sell === true,
-        });
-    } catch (e: any) {
-        log('活动', `琼酿换万金自动任务失败: ${e.message}`, {
-            module: 'activity',
-            event: '琼酿换万金自动',
-            result: 'error',
-        });
-    }
-}
-
-function stopQingMeiTimer(): void {
-    workerScheduler.clear('qingmei_initial');
-    workerScheduler.clear('qingmei_interval');
-}
-
-function startQingMeiTimer(): void {
-    stopQingMeiTimer();
-    if (!loginReady || !isQingMeiAutomationEnabled(getAutomation())) return;
-    // 首跑 260s，避开登录后其他自动化首轮同步。
-    workerScheduler.setTimeoutTask('qingmei_initial', 260000, () => {
-        runExclusiveAutomationTask('qingmei', runQingMeiTick).catch(() => null);
-    });
-    workerScheduler.setIntervalTask('qingmei_interval', QINGMEI_CHECK_INTERVAL_MS, () => {
-        runExclusiveAutomationTask('qingmei', runQingMeiTick).catch(() => null);
-    }, { phaseMs: QINGMEI_CHECK_PHASE_MS });
-}
-
 function startBusinessLoops(): void {
     startFarmCheckLoop({ externalScheduler: true });
     startFriendCheckLoop({ externalScheduler: true });
@@ -822,7 +763,6 @@ function startBusinessLoops(): void {
     startDailyRoutineTimer(false);
     startMysteryShopTimer();
     startRareShopTimer();
-    startQingMeiTimer();
     startPetDogSwitchTimer();
     startDogFoodTimer();
     startTravelTimer(workerScheduler, () => loginReady);
@@ -1031,7 +971,6 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
 
             startMysteryShopTimer();
             startRareShopTimer();
-            startQingMeiTimer();
             startTravelTimer(workerScheduler, () => loginReady);
             if (require('../services/rare-shop-auto').rareShopConfigChanged(prevAuto, nextAuto)) {
                 workerScheduler.setTimeoutTask('rare_shop_after_save', 800, () => {
