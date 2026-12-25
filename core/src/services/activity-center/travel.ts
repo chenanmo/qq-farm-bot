@@ -514,6 +514,49 @@ function createTravelService(deps: any) {
     }
 
     /**
+     * 游历等级加成（TravelService.GetTravelLevelBonus，2026-12-25 17:09 抓包）。
+     * 空请求；数值为万分比（500 = 5%）。服务不可用或回包缺失时降级为 null，
+     * 不拖垮旅行主流程。
+     */
+    async function readLevelBonus() {
+        try {
+            const reply = await rpc('GetTravelLevelBonus', 'TravelGetTravelLevelBonusRequest', 'TravelGetTravelLevelBonusReply', {}, true);
+            const bonus = reply?.bonus;
+            if (!bonus) return null;
+            return {
+                durationReduce: num(bonus.duration_reduce),
+                baseExpBonus: num(bonus.base_exp_bonus),
+                letterProbBonus: num(bonus.letter_prob_bonus),
+                hiddenRateBonus: num(bonus.hidden_rate_bonus),
+                fatigueReduce: num(bonus.fatigue_reduce),
+                foodCostReduce: num(bonus.food_cost_reduce),
+            };
+        } catch {
+            return null;
+        }
+    }
+
+    /** 加成行按官方顺序展示；万分比换算百分比，0 值隐藏。 */
+    function levelBonusLines(bonus: any): string[] {
+        if (!bonus) return [];
+        const percent = (value: number) => {
+            const p = (Number(value) || 0) / 100;
+            return Number.isInteger(p) ? String(p) : String(Math.round(p * 100) / 100);
+        };
+        const rows: Array<[string, number, string]> = [
+            ['游历时长', bonus.durationReduce, '-'],
+            ['疲劳时间', bonus.fatigueReduce, '-'],
+            ['游历基础经验', bonus.baseExpBonus, '+'],
+            ['宠物来信概率', bonus.letterProbBonus, '+'],
+            ['进入隐藏地点概率', bonus.hiddenRateBonus, '+'],
+            ['食物金币价格', bonus.foodCostReduce, '-'],
+        ];
+        return rows
+            .filter(([, value]) => Number(value) > 0)
+            .map(([label, value, sign]) => `${label} ${sign}${percent(Number(value))}%`);
+    }
+
+    /**
      * 游历日记（TravelService.GetDiaries）。
      *
      * 回包 field 1 是 repeated TravelDiary，2026-12-11「xin1.har」317B 实测一条：
@@ -1009,12 +1052,22 @@ function createTravelService(deps: any) {
          *
          * 现在改成放进下面的 batch 里串行执行，读请求严格一条一条来。
          */
-        const readCollectionsLive = () => (needMemory
-            ? require('../collections').getCollectionsSnapshot().catch((cause: any) => {
-                logWarn('活动', `文创藏品实时状态读取失败，回退背包计数：${cause?.message || cause}`, { module: 'activity-center' });
-                return null;
-            })
-            : Promise.resolve(null));
+        const readCollectionsLive = async () => {
+            if (!needMemory) return null;
+            let lastError: any = null;
+            // 藏品激活后会从背包消耗，读不到实时状态就会把已点亮的文创藏品误判成未收集；
+            // 这里串行放在主 batch 之后并重试一次，避免与 GetTravelInfo/GetTravelMap 挤在一起超时。
+            for (let attempt = 0; attempt < 2; attempt += 1) {
+                try {
+                    const snapshot = await require('../collections').getCollectionsSnapshot();
+                    if (snapshot) return snapshot;
+                } catch (cause: any) {
+                    lastError = cause;
+                }
+            }
+            logWarn('活动', `文创藏品实时状态读取失败，回退背包计数：${lastError?.message || lastError}`, { module: 'activity-center' });
+            return null;
+        };
         /**
          * 分批并发，而不是 Promise.all 一次全发。
          *
@@ -1060,20 +1113,22 @@ function createTravelService(deps: any) {
         };
         const EMPTY_BOOK: { owned: Set<string>; counts: Map<string, number>; fresh: Set<string>; claimed: Set<number> } =
             { owned: new Set<string>(), counts: new Map<string, number>(), fresh: new Set<string>(), claimed: new Set<number>() };
-        const [data, bagItems, guardDogId, cardQuota, diaries, bookOwned, travelMap, collectionSnapshot] = await batch([
+        const [data, bagItems, guardDogId, levelBonus, cardQuota, diaries, bookOwned, travelMap] = await batch([
             { run: () => readInfo(), fallback: null as any, required: true },
             { run: () => readBagItems(), fallback: [] as any[] },
             { run: needTrip ? () => readGuardDogId() : async () => '', fallback: '' },
+            { run: needTrip ? () => readLevelBonus() : async () => null, fallback: null },
             { run: needMemory ? () => readCardQuota() : async () => null, fallback: null },
             { run: needMemory ? () => readDiaries() : async () => [], fallback: [] as any[] },
             { run: needMemory ? () => readCardBookOwned() : async () => EMPTY_BOOK, fallback: EMPTY_BOOK },
             { run: needMemory ? () => getTravelMap() : async () => ({ ok: true, cities: [] as any[] }), fallback: { ok: true, cities: [] as any[] } },
-            { run: () => readCollectionsLive(), fallback: null as any },
         ]);
+        const collectionSnapshot = await readCollectionsLive();
         const liveCollections = new Map<string, any>();
         for (const series of collectionSnapshot?.series || []) {
             for (const item of series.items || []) {
-                liveCollections.set(String(item.id), { ...item, count: Number(item.ownCount || 0), owned: Boolean(item.activated) || Number(item.ownCount || 0) > 0 });
+                const starLevel = Number(item.starLevel || 0);
+                liveCollections.set(String(item.id), { ...item, count: Number(item.ownCount || 0), owned: Boolean(item.activated) || starLevel > 0 || Number(item.ownCount || 0) > 0 });
             }
         }
         // 背包与卡册取并集：卡册是权威来源，背包对已落袋的道具再做一层兜底。
@@ -1148,6 +1203,9 @@ function createTravelService(deps: any) {
             level,
             exp,
             nextLevelExp,
+            /** 游历等级加成（TravelService.GetTravelLevelBonus）；未读到为 null */
+            levelBonus,
+            levelBonusLines: levelBonusLines(levelBonus),
             /** 等级解锁的宠物特长（levels[].unlock_skill_ids） */
             levelSkills: (nextLevel?.unlock_skill_ids == null
                 ? []
@@ -1259,8 +1317,9 @@ function createTravelService(deps: any) {
                     /** 获取途径文案：详情弹层直接用，避免前端再拼一遍 */
                     wayDesc: city ? `在川蜀·${city}旅行中有机会带回` : '川蜀旅途中随机获得',
                     // 已激活（升星）的藏品会从背包消耗掉，不能只看背包持有数；以 CollectionService 为准。
-                    owned: Boolean(live?.owned) || held > 0,
-                    activated: Boolean(live?.activated),
+                    // starLevel > 0 或实时列表里存在该藏品都说明已经点亮，避免回包字段缺失时误显示“未收集”。
+                    owned: Boolean(live?.owned) || Number(live?.starLevel || 0) > 0 || held > 0,
+                    activated: Boolean(live?.activated) || Number(live?.starLevel || 0) > 0,
                     displayed: Boolean(live?.displayed),
                     starLevel: Number(live?.starLevel || 0),
                     count: Math.max(held, Number(live?.count || 0)),

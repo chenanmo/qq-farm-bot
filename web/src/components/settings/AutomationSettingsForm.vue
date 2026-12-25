@@ -129,16 +129,6 @@ const ripeningOnly = computed(() => ['normal_ripen', 'organic_ripen'].includes(s
 const ripeningEnabled = computed(() => ripeningOnly.value || settings.value.automation.fertilizer === 'smart')
 const ripeningFertilizerLabel = computed(() => settings.value.automation.fertilizer === 'normal_ripen' ? '普通化肥' : '有机化肥')
 
-const rareExecuteTimeOptions = computed(() => {
-  const options: Array<{ label: string, value: string }> = [
-    { label: '不限时段（轮询到就执行）', value: '' },
-  ]
-  for (let minutes = 0; minutes < 24 * 60; minutes += 30) {
-    const label = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
-    options.push({ label, value: label })
-  }
-  return options
-})
 const ranchSwitches = [
   ['ranch_harvest', '自动收获'],
   ['ranch_produce', '自动生产'],
@@ -158,6 +148,7 @@ const ranchSwitches = [
   ['ranch_illustrated', '自动领取图鉴奖励'],
   ['ranch_share', '每日分享礼包'],
   ['ranch_daily_benefit', '每日商城福利'],
+  ['ranch_decor_gift', '自动领取牧场装扮奖励'],
 ] as const
 const ranchFriendSwitches = [
   ['ranch_friend_steal', '自动偷取产物'],
@@ -336,34 +327,6 @@ const ranchFeedStages = [
           </p>
           <p v-if="settings.automation.pet_food_auto_buy || settings.automation.pet_food_auto_feed" class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             登录后检查一次，之后每天早上 8:00 检查一次。自动购买：狗粮不足 2 天且背包没有狗粮时，从商城购买 33 点券狗粮礼包，每次 1 份。自动投喂：狗粮不足 2 天时使用 1 份，优先 1 天，其次 3 天、5 天；没有狗粮且自动购买开启时，会先购买礼包再投喂。
-          </p>
-        </section>
-
-        <section class="farm-card rounded-2xl p-4">
-          <div class="mb-4 flex items-start gap-3">
-            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-900/25 dark:text-emerald-400">
-              <span class="i-carbon-chemistry text-xl" />
-            </div>
-            <div>
-              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
-                琼酿换万金
-              </h4>
-              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                每天自动领取黑布林种子；有黑布林时自动完成三轮酿造并分享出售
-              </p>
-            </div>
-          </div>
-
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <div class="automation-setting-item">
-              <BaseSwitch v-model="settings.automation.qingmei_auto_claim_seed" class="automation-setting-item" label="每天自动领取黑布林种子" />
-            </div>
-            <div class="automation-setting-item">
-              <BaseSwitch v-model="settings.automation.qingmei_auto_brew_sell" class="automation-setting-item" label="自动三轮酿造并在分享后出售" />
-            </div>
-          </div>
-          <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">
-            10 分钟检查一次；黑布林种子按天领取，领过不会重复发请求。有黑布林时自动全选投入，逐轮酿造至第 3 轮后执行分享并以 1.5 倍奖励出售；若上次中途中断，会从当前轮次继续完成。
           </p>
         </section>
 
@@ -673,6 +636,12 @@ const ranchFeedStages = [
               <div class="automation-setting-item">
                 <BaseSwitch v-model="settings.automation.friend_help_protect_dog_ignore_exp_limit" class="automation-setting-item" label="护主犬经验满仍帮忙" />
               </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.friend_close_help_harvest" class="automation-setting-item" label="密友4级自动帮收" />
+              </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.friend_close_help_plant" class="automation-setting-item" label="密友4级自动帮种（用背包种子）" />
+              </div>
             </div>
           </div>
 
@@ -791,40 +760,26 @@ const ranchFeedStages = [
                 稀有商店
               </h4>
               <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
-                每日看广告刷新货架并购买稀有种子
+                登录后及周一/周五货架刷新时自动领取稀有种子
               </p>
             </div>
           </div>
 
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <div class="automation-setting-item">
-              <BaseSwitch v-model="settings.automation.rare_shop_auto_refresh" class="automation-setting-item" label="每日自动刷新并购买" />
+              <BaseSwitch v-model="settings.automation.rare_shop_auto_refresh" class="automation-setting-item" label="自动领取稀有种子" />
             </div>
             <div class="automation-setting-item">
               <BaseSwitch
                 v-model="settings.automation.rare_shop_purchase_notify"
                 class="automation-setting-item"
-                label="购买提醒"
+                label="领取提醒"
                 :disabled="!settings.automation.rare_shop_auto_refresh"
               />
             </div>
           </div>
 
           <div v-if="settings.automation.rare_shop_auto_refresh" class="mt-3 rounded-lg bg-gray-50 p-3 space-y-3 dark:bg-gray-800/60">
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <BaseSelect
-                v-model="settings.automation.rare_shop_execute_time"
-                label="执行时段"
-                :options="rareExecuteTimeOptions"
-              />
-              <BaseInput
-                v-model.number="settings.automation.rare_shop_stagger_minutes"
-                label="错峰（分钟）"
-                type="number"
-                min="0"
-                max="59"
-              />
-            </div>
             <div class="automation-setting-item">
               <BaseSwitch v-model="settings.automation.rare_shop_only_missing_illustrated" class="automation-setting-item" label="仅购买图鉴未解锁的种子" />
             </div>
@@ -840,11 +795,11 @@ const ranchFeedStages = [
               </div>
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-400">
-              到点后每 30 分钟轮询一次：先买当前货架，再看广告换一架并买新种子，每个自然日只做一次。错峰会按账号固定偏移 0~N 分钟，避免多账号同分钟撞服务端。看广告刷新本身需要手机端完成，自动流程大概率失败，失败不影响后续读取。
+              开启后登录时领取当前货架一次，每周一、周五 00:00 货架刷新后再领取一次；每格每轮只买一次，不会自动看广告刷新。
             </p>
           </div>
           <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
-            关闭后仍可在「商城 → 稀有」手动看广告刷新和购买。
+            关闭后仍可在「商城 → 稀有」手动购买；看广告刷新仍需在手机端完成。
           </p>
         </section>
       </div>

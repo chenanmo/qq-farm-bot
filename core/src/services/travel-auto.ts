@@ -68,6 +68,7 @@ const TRAVEL_AUTOMATION_KEYS = [
     'travel_auto_claim_card',
     'travel_auto_claim_book_progress',
     'travel_auto_activate_collection',
+    'travel_auto_claim_collection_score',
 ] as const;
 
 /**

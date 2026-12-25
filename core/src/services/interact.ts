@@ -1,6 +1,6 @@
 export {};
 const { getFruitName, getPlantByFruitId, getPlantById, getPlantName } = require('../config/gameConfig');
-const { sendMsgAsync, GatewayError } = require('../utils/network');
+const { sendMsgAsync, GatewayError, getUserState } = require('../utils/network');
 const { types } = require('../utils/proto');
 const { logWarn, toNum, toTimeSec } = require('../utils/utils');
 
@@ -12,6 +12,14 @@ const RPC_CANDIDATES: Array<[string, string]> = [
 ];
 let preferredRpcCandidate: [string, string] | null = null;
 const interactRecordRequests: Partial<Record<'low' | 'normal', Promise<any[]>>> = {};
+
+function currentGlobalSceneId(): number {
+    try {
+        return Number(getUserState()?.globalSceneId) || 1;
+    } catch {
+        return 1;
+    }
+}
 
 const ACTION_LABELS: Record<number, string> = {
     1: '偷取作物',
@@ -51,7 +59,9 @@ async function fetchInteractReply(priority: 'low' | 'normal' = 'normal'): Promis
         throw new Error('访客记录 proto 未加载');
     }
 
-    const body: Uint8Array = types.InteractRecordsRequest.encode(types.InteractRecordsRequest.create({})).finish();
+    const body: Uint8Array = types.InteractRecordsRequest.encode(
+        types.InteractRecordsRequest.create({ global_scene_id: currentGlobalSceneId() }),
+    ).finish();
     const errors: string[] = [];
     let lastGatewayError: any = null;
 
@@ -156,13 +166,17 @@ async function getInteractRecords(priority: 'low' | 'normal' = 'normal'): Promis
 }
 
 async function getInteractInfo(): Promise<any> {
-    const body: Uint8Array = types.GetInteractInfoRequest.encode(types.GetInteractInfoRequest.create({})).finish();
+    const body: Uint8Array = types.GetInteractInfoRequest.encode(
+        types.GetInteractInfoRequest.create({ global_scene_id: currentGlobalSceneId() }),
+    ).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.interactpb.InteractService', 'GetInteractInfo', body);
     return types.GetInteractInfoReply.decode(replyBody);
 }
 
 async function getInteractSummary(): Promise<any> {
-    const body: Uint8Array = types.GetInteractSummaryRequest.encode(types.GetInteractSummaryRequest.create({})).finish();
+    const body: Uint8Array = types.GetInteractSummaryRequest.encode(
+        types.GetInteractSummaryRequest.create({ global_scene_id: currentGlobalSceneId() }),
+    ).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.interactpb.InteractService', 'GetInteractSummary', body);
     return types.GetInteractSummaryReply.decode(replyBody);
 }

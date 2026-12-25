@@ -24,6 +24,12 @@ enum EnterReason {
 message EnterRequest {
     int64 host_gid = 1;      // 好友的GID
     int32 reason = 2;        // EnterReason 进入原因
+    int32 host_type = 3;     // 0=真实玩家
+    int64 share_id = 4;
+    string share_open_id = 5;
+    int64 share_cfg_id = 6;
+    string share_key = 7;
+    string msgboard_entry_id = 8;
 }
 
 message BriefDogInfo {
@@ -41,6 +47,7 @@ message EnterReply {
 // ============ 离开好友农场 ============
 message LeaveRequest {
     int64 host_gid = 1;      // 好友的GID
+    int32 host_type = 2;
 }
 
 message LeaveReply {

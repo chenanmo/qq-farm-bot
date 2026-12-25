@@ -23,7 +23,9 @@ message InteractRecord {
     Extra extra = 11;
 }
 
-message InteractRecordsRequest {}
+message InteractRecordsRequest {
+    int32 global_scene_id = 1;
+}
 
 message InteractRecordsReply {
     repeated InteractRecord records = 1;
@@ -41,11 +43,14 @@ message InteractInfo {
     int32 level = 8;
 }
 
-message GetInteractInfoRequest {}
+message GetInteractInfoRequest {
+    int32 global_scene_id = 1;
+}
 
 message GetInteractInfoReply {
-    repeated InteractInfo infos = 1;
-    int64 server_time = 2;
+    bool has_unread = 1;
+    int64 last_read_time = 2;
+    bool need_popup = 3;
 }
 
 // --- 获取互动摘要 ---
@@ -58,7 +63,9 @@ message InteractSummary {
     int64 visitor_count = 6;
 }
 
-message GetInteractSummaryRequest {}
+message GetInteractSummaryRequest {
+    int32 global_scene_id = 1;
+}
 
 message GetInteractSummaryReply {
     InteractSummary summary = 1;

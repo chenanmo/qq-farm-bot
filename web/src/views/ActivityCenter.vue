@@ -24,6 +24,7 @@ import QingMeiActivityPage from './activity-center/QingMeiActivityPage.vue'
 import QixiActivityPage from './activity-center/QixiActivityPage.vue'
 import StellarActivityPage from './activity-center/StellarActivityPage.vue'
 import WeatherActivityPage from './activity-center/WeatherActivityPage.vue'
+import WinterWishPage from './activity-center/WinterWishPage.vue'
 
 const props = withDefaults(defineProps<{ space?: 'farm' | 'ranch' }>(), { space: 'farm' })
 const router = useRouter()
@@ -56,7 +57,7 @@ async function openActivity(activity: ActivityDirectoryItemDto) {
 
   selectedActivity.value = gameplay.module.key
   selectedInstanceId.value = activity.instanceId || activity.activityIds.find(id => ['2026092501', '2026110104'].includes(id)) || ''
-  if (['pet', 'wish', 'happy', 'milk', 'muge', 'chuanshu'].includes(gameplay.module.key))
+  if (['pet', 'wish', 'happy', 'milk', 'muge', 'chuanshu', 'winterwish'].includes(gameplay.module.key))
     return
   if (gameplay.module.key === 'yishuhuanfu') {
     void yishuHuanfuStore.load(accountId(), true)
@@ -138,6 +139,7 @@ onUnmounted(() => {
   <MugePage v-else-if="selectedActivity === 'muge'" @back="goBack" />
   <YishuHuanfuActivityPanel v-else-if="selectedActivity === 'yishuhuanfu'" @back="goBack" />
   <ChuanShuActivityPage v-else-if="selectedActivity === 'chuanshu'" @back="goBack" />
+  <WinterWishPage v-else-if="selectedActivity === 'winterwish'" @back="goBack" />
   <MilkTeaPage v-else-if="selectedActivity === 'milk'" @back="goBack" />
   <ShareRewardActivity v-else-if="selectedActivity === 'happy'" :activity-id="selectedInstanceId" @back="goBack" />
   <AutumnActivityPage

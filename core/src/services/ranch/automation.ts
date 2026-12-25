@@ -332,7 +332,7 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                     // 状态或余额变化交给下一次巡查重新报价；已发出但结果未知的写入由持久账本保护。
                     const canBucketFull = action === 'useCan' && error.code === 1003002
                         && /罐头容器已(?:达到上限|满)/.test(error.errorMessage ?? error.message);
-                    if (canBucketFull || ['INSUFFICIENT_BALANCE', 'RESERVE_PROTECTED', 'PENDING_CONFIRMATION', 'RANCH_OFFER_CHANGED', 'RANCH_EXCHANGE_UNAVAILABLE', 'GOODS_UNAVAILABLE', 'RANCH_STATE_CHANGED'].includes(error.code)) {
+                    if (canBucketFull || ['INSUFFICIENT_BALANCE', 'RESERVE_PROTECTED', 'PENDING_CONFIRMATION', 'RANCH_OFFER_CHANGED', 'RANCH_EXCHANGE_UNAVAILABLE', 'GOODS_UNAVAILABLE', 'RANCH_STATE_CHANGED', 'RANCH_DECOR_NOT_FOUND', 'RANCH_DECOR_NO_GIFT'].includes(error.code)) {
                         if (action === 'claimIllustrated' && error.code === 'RANCH_OFFER_CHANGED') pendingBookKinds.add(input.kind);
                         completedSteps.add(step);
                         markStep(action);
@@ -349,6 +349,14 @@ async function runInner(options: RunOptions = {}): Promise<void> {
             });
             await phase('produce', () => act('ranch_produce', 'produce', { all: true }));
             await phase('clean', () => act('ranch_clean', 'clean'));
+            await phase('decor-gift', async () => {
+                if (!enabled('ranch_decor_gift')) return;
+                const decor = require('./decor');
+                const panel = await decor.getRanchDecorPanel(raw);
+                for (const entry of panel.placed.filter((row: any) => row.pendingGifts > 0)) {
+                    await act('ranch_decor_gift', 'claimDecorReward', { slot: entry.slot });
+                }
+            });
             await phase('sell', () => act('ranch_sell', 'sell', { all: true }));
 
             if (isRanchMarketEnabled(auto) && marketCheckPending) completedPhases.delete('market-organic');

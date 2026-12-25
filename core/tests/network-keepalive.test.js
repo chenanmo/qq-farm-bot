@@ -64,8 +64,8 @@ test('heartbeat request body reproduces the official capture byte for byte', asy
 });
 
 test('default client version has a release timestamp', () => {
-    assert.equal(DEFAULT_CLIENT_VERSION, '1.18.2.24_20261218');
-    assert.equal(DEFAULT_CLIENT_VERSION_UPDATED_AT, 1797577200000);
+    assert.equal(DEFAULT_CLIENT_VERSION, '1.18.3.29_20261223');
+    assert.equal(DEFAULT_CLIENT_VERSION_UPDATED_AT, 1798009200000);
 });
 
 test('newer timestamp wins when resolving the client version', () => {

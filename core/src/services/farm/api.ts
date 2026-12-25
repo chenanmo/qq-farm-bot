@@ -27,6 +27,8 @@ async function sendPlantRequest(
     const body = RequestType.encode(RequestType.create({
         land_ids: landIds,
         host_gid: toLong(hostGid),
+        host_type: 0,
+        reason: 0,
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', method, body);
     return ReplyType.decode(replyBody);
@@ -59,6 +61,9 @@ async function harvest(landIds: number[], isAll = true): Promise<any> {
         land_ids: landIds,
         host_gid: toLong(state.gid),
         is_all: isAll,
+        host_type: 0,
+        reason: 0,
+        mode: 1,
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'Harvest', body);
     return decodeChangedLands(types.HarvestReply, replyBody);
@@ -217,6 +222,7 @@ async function fertilizeOrganicLoop(landIds: number[] | any[], propagateErrors: 
 async function removePlant(landIds: number[]): Promise<any> {
     const body = types.RemovePlantRequest.encode(types.RemovePlantRequest.create({
         land_ids: landIds.map(id => toLong(id)),
+        mode: 1,
     })).finish();
     const { body: replyBody } = await sendMsgAsync('gamepb.plantpb.PlantService', 'RemovePlant', body);
     return decodeChangedLands(types.RemovePlantReply, replyBody);

@@ -37,6 +37,10 @@ function place(entry: any) {
     return
   void request('placeDecor', { uid: entry.uid })
 }
+
+function claimGift(entry: any) {
+  void request('claimDecorReward', { slot: entry.slot })
+}
 </script>
 
 <template>
@@ -108,6 +112,10 @@ function place(entry: any) {
               </div>
               <div class="decor-card__foot">
                 <span class="decor-card__slot">装扮位 #{{ entry.slot }}</span>
+                <template v-if="entry.pendingGifts > 0">
+                  <span class="decor-card__gift">待领闪耀礼包 ×{{ entry.pendingGifts }}</span>
+                  <NButton size="small" type="primary" :disabled="disabled" @click="claimGift(entry)">领取闪耀礼包</NButton>
+                </template>
               </div>
             </article>
           </div>
@@ -366,5 +374,12 @@ function place(entry: any) {
 .decor-card__slot {
   color: var(--ui-muted);
   font-size: 12px;
+}
+
+.decor-card__gift {
+  margin-left: auto;
+  color: var(--ui-primary);
+  font-size: 12px;
+  font-weight: var(--fw-600);
 }
 </style>

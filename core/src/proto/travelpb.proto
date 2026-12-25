@@ -145,8 +145,12 @@ message TravelSettleCity {
 message TravelPending {
     bytes events = 3;
     repeated TravelPendingReward rewards = 4;
+    int64 partner_gid = 5;
     bytes cities = 6;
     bytes hidden = 7;
+    corepb.Item food = 8;
+    corepb.Item toy = 9;
+    int64 travel_start_at = 10;
 }
 
 message TravelPendingReward {
@@ -189,6 +193,24 @@ message TravelField1 {
     int64 exp = 2;
 }
 
+// 游历等级加成（TravelService.GetTravelLevelBonus，2026-12-25 17:09 抓包）。
+// 数值为万分比/100 的百分比：实测回包 {1:500,2:1500,3:500,4:1500,5:1000} →
+// 游历时长 -5%、游历基础经验 +15%、宠物来信概率 +5%、进入隐藏地点概率 +15%、疲劳时间 -10%。
+message TravelLevelBonus {
+    int64 duration_reduce = 1;
+    int64 base_exp_bonus = 2;
+    int64 letter_prob_bonus = 3;
+    int64 hidden_rate_bonus = 4;
+    int64 fatigue_reduce = 5;
+    int64 food_cost_reduce = 6;
+}
+
+message GetTravelLevelBonusRequest {}
+
+message GetTravelLevelBonusReply {
+    TravelLevelBonus bonus = 1;
+}
+
 message GetTravelInfoRequest {}
 
 message GetTravelInfoReply {
@@ -218,6 +240,7 @@ message ClaimSettleRequest {}
 
 message ClaimSettleReply {
     TravelData data = 1;
+    TravelPending claimed = 2;
 }
 
 message ClaimInitialItemRequest {}
@@ -233,6 +256,8 @@ message GetMapRequest {}
 
 message GetMapReply {
     repeated TravelVisited cities = 1;
+    string subscribe_template_id = 2;
+    string qq_subscribe_jump_url = 3;
 }
 
 message TravelVisited {

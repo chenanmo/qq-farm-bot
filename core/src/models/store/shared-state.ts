@@ -70,6 +70,8 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         friend_help: true,
         friend_bad: true,
         friend_help_protect_dog_ignore_exp_limit: true,
+        friend_close_help_harvest: true,
+        friend_close_help_plant: true,
         pet_guard_dog_auto_switch: false,
         pet_food_auto_buy: false,
         pet_food_auto_feed: false,
@@ -95,10 +97,6 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         travel_auto_activate_collection: true,
         /** 藏品评分达标后自动领取档位奖励（一次打包领所有达标档） */
         travel_auto_claim_collection_score: true,
-        /** 琼酿换万金：每天自动领取黑布林种子 */
-        qingmei_auto_claim_seed: true,
-        /** 琼酿换万金：有黑布林时自动三轮酿造，分享后按 1.5 倍出售 */
-        qingmei_auto_brew_sell: true,
         /** 同游邀请 / 接受默认关：必须先勾白名单，否则等于给全部好友发邀请 */
         travel_auto_invite: false,
         travel_auto_accept_invite: false,

@@ -46,6 +46,7 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'illustratedpb.proto'),
         getResourcePath('proto', 'cardbookpb.proto'),
         getResourcePath('proto', 'collectionpb.proto'),
+        getResourcePath('proto', 'msgboardpb.proto'),
         getResourcePath('proto', 'interactpb.proto'),
         getResourcePath('proto', 'activitypb.proto'),
         getResourcePath('proto', 'muge.proto'),
@@ -108,6 +109,9 @@ async function loadProto(): Promise<void> {
         'ClaimLetterReply',
         'ClaimSettleRequest',
         'ClaimSettleReply',
+        'TravelLevelBonus',
+        'GetTravelLevelBonusRequest',
+        'GetTravelLevelBonusReply',
     ]) {
         types[`Travel${name}`] = root.lookupType(`gamepb.travelpb.${name}`);
     }
@@ -215,6 +219,8 @@ async function loadProto(): Promise<void> {
     types.UnlockItemsReply = root.lookupType('gamepb.itempb.UnlockItemsReply');
     types.PlantRequest = root.lookupType('gamepb.plantpb.PlantRequest');
     types.PlantReply = root.lookupType('gamepb.plantpb.PlantReply');
+    types.CheckCanHelpRequest = root.lookupType('gamepb.plantpb.CheckCanHelpRequest');
+    types.CheckCanHelpReply = root.lookupType('gamepb.plantpb.CheckCanHelpReply');
 
     // 商店
     types.ShopProfilesRequest = root.lookupType('gamepb.shoppb.ShopProfilesRequest');
@@ -256,6 +262,9 @@ async function loadProto(): Promise<void> {
         'ClaimCloseFriendRewardReply',
         'SetCloseFriendRemarkRequest',
         'SetCloseFriendRemarkReply',
+        'SetCloseFriendPrivilegeSettingRequest',
+        'SetCloseFriendPrivilegeSettingReply',
+        'CloseFriendPrivilegeSetting',
         'MarkCloseFriendApplicationsViewedRequest',
         'MarkCloseFriendApplicationsViewedReply',
         'MarkCloseFriendCandidatesViewedRequest',
@@ -300,6 +309,24 @@ async function loadProto(): Promise<void> {
     types.GetCollectionsReply = root.lookupType('gamepb.collectionpb.GetCollectionsReply');
     for (const name of ['UpgradeCollectionRequest', 'UpgradeCollectionReply', 'ClaimCollectionRewardRequest', 'ClaimCollectionRewardReply', 'SwitchSceneDisplayRequest', 'SwitchSceneDisplayReply']) {
         types[name] = root.lookupType(`gamepb.collectionpb.${name}`);
+    }
+    types.MsgBoardProfileRequest = root.lookupType('gamepb.msgboardpb.GetMsgBoardProfileRequest');
+    types.MsgBoardProfileResponse = root.lookupType('gamepb.msgboardpb.GetMsgBoardProfileResponse');
+    types.MsgBoardProfile = root.lookupType('gamepb.msgboardpb.MsgBoardProfile');
+    types.MsgBoardWelcomeRecord = root.lookupType('gamepb.msgboardpb.WelcomeRecord');
+    types.MsgBoardListRequest = root.lookupType('gamepb.msgboardpb.GetMessageListRequest');
+    types.MsgBoardListResponse = root.lookupType('gamepb.msgboardpb.GetMessageListResponse');
+    types.MsgBoardMessageInfo = root.lookupType('gamepb.msgboardpb.MessageInfo');
+    types.MsgBoardReplyInfo = root.lookupType('gamepb.msgboardpb.ReplyInfo');
+    types.MsgBoardIntimacyRelation = root.lookupType('gamepb.msgboardpb.IntimacyRelation');
+    for (const name of [
+        'PostMessageRequest', 'PostMessageResponse',
+        'PostReplyRequest', 'PostReplyResponse',
+        'LikeEntryRequest', 'LikeEntryResponse',
+        'DeleteEntryRequest', 'DeleteEntryResponse',
+        'PinEntryRequest', 'PinEntryResponse',
+    ]) {
+        types[`MsgBoard${name}`] = root.lookupType(`gamepb.msgboardpb.${name}`);
     }
     types.GetIllustratedListV2Reply = root.lookupType('gamepb.illustratedpb.GetIllustratedListV2Reply');
     types.GetIllustratedLevelListV2Request = root.lookupType('gamepb.illustratedpb.GetIllustratedLevelListV2Request');
@@ -411,6 +438,9 @@ async function loadProto(): Promise<void> {
         'YshfCommissionReply', 'YshfExchangeReply', 'YshfShareReply',
     ]) types[name] = root.lookupType(`gamepb.activitypb.${name}`);
     types.ActivityOperateReply = root.lookupType('gamepb.activitypb.ActivityOperateReply');
+    for (const name of ['ShareRewardArk', 'ShareRewardArkClickParam']) {
+        types[name] = root.lookupType(`gamepb.activitypb.${name}`);
+    }
     // CoreItem 是 corepb.Item 的短名：口令回包按 items 解，其它模块也可能复用。
     types.CoreItem = root.lookupType('corepb.Item');
     types.GiftCodeRedeemRequest = root.lookupType('gamepb.giftcode.RedeemGiftCodeRequest');

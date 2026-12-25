@@ -2,8 +2,8 @@ import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import api from '@/api'
 
-export type ActivityTabKey = 'travel' | 'constellation' | 'shop' | 'solar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge' | 'yishuhuanfu' | 'trip' | 'pass' | 'map' | 'memory'
-export type ActivityGameplayKey = 'stellar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge' | 'yishuhuanfu' | 'chuanshu'
+export type ActivityTabKey = 'travel' | 'constellation' | 'shop' | 'solar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge' | 'yishuhuanfu' | 'trip' | 'pass' | 'map' | 'memory' | 'winterwish'
+export type ActivityGameplayKey = 'stellar' | 'qixi' | 'qingmei' | 'charity' | 'weather' | 'pet' | 'wish' | 'happy' | 'milk' | 'muge' | 'yishuhuanfu' | 'chuanshu' | 'winterwish'
 export type ActivityVariant = 'blue' | 'violet' | 'gold' | 'green'
 export type ActivityRecord = Record<string, unknown>
 
@@ -896,13 +896,13 @@ function normalizeSolarTerms(value: unknown): SolarTermsDto | null {
 export function normalizeActivityDirectory(value: unknown): ActivityDirectoryItemDto[] {
   return records(value).map((entry) => {
     const detailTarget = text(entry.detailTarget, entry.detail_target)
-    const normalizedDetailTarget = ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge', 'yishuhuanfu', 'trip', 'pass', 'map', 'memory'].includes(detailTarget)
+    const normalizedDetailTarget = ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge', 'yishuhuanfu', 'trip', 'pass', 'map', 'memory', 'winterwish'].includes(detailTarget)
       ? detailTarget as ActivityTabKey
       : null
     const gameplayKey = text(entry.gameplayKey, entry.gameplay_key)
     const rawGameplayTargets = first(entry.gameplayTargets, entry.gameplay_targets)
     const gameplayTargets = Array.isArray(rawGameplayTargets)
-      ? rawGameplayTargets.map(value => text(value)).filter((value): value is ActivityTabKey => ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge', 'yishuhuanfu', 'trip', 'pass', 'map', 'memory'].includes(value))
+      ? rawGameplayTargets.map(value => text(value)).filter((value): value is ActivityTabKey => ['travel', 'constellation', 'shop', 'solar', 'qixi', 'qingmei', 'charity', 'weather', 'pet', 'wish', 'happy', 'milk', 'muge', 'yishuhuanfu', 'trip', 'pass', 'map', 'memory', 'winterwish'].includes(value))
       : []
     const id = text(entry.id, entry.activityId, entry.activity_id)
     const rawActivityIds = first(entry.activityIds, entry.activity_ids)
@@ -934,6 +934,8 @@ export function normalizeActivityDirectory(value: unknown): ActivityDirectoryIte
                       ? 'qingmei' as const
                       : gameplayKey === 'qixi' || normalizedDetailTarget === 'qixi'
                         ? 'qixi' as const
+                        : gameplayKey === 'winterwish' || normalizedDetailTarget === 'winterwish'
+                          ? 'winterwish' as const
                         : gameplayKey === 'stellar' || normalizedDetailTarget
                           ? 'stellar' as const
                           : null,
@@ -1719,6 +1721,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
   const weatherFriends = ref<WeatherFriendDto[]>([])
   const weatherFriendsLoading = ref(false)
   const weatherFriendInspectingGid = ref('')
+  const winterWish = ref<any>(null)
 
   const season = computed(() => snapshot.value.season)
   const activities = computed(() => snapshot.value.activities)
@@ -2174,6 +2177,35 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     return load(accountId, false)
   }
 
+  async function loadWinterWish(accountId: string) {
+    if (!accountId) return null
+    try {
+      const response = await api.get('/api/activity-center/winter-wish', { headers: { 'x-account-id': accountId }, skipErrorToast: true } as any)
+      const payload = responsePayload(response.data)
+      winterWish.value = payload
+      return payload
+    } catch {
+      winterWish.value = null
+      return null
+    }
+  }
+
+  async function drawWinterWish(accountId: string, count: number) {
+    const response = await api.post('/api/activity-center/winter-wish/draw', { count }, { headers: { 'x-account-id': accountId }, skipErrorToast: true } as any)
+    const payload: any = responsePayload(response.data)
+    if (payload?.activity) winterWish.value = payload.activity
+    else await loadWinterWish(accountId)
+    return payload
+  }
+
+  async function exchangeWinterWishGoods(accountId: string, goodsId: string, count = 1) {
+    const response = await api.post('/api/activity-center/winter-wish/exchange', { goodsId, count }, { headers: { 'x-account-id': accountId }, skipErrorToast: true } as any)
+    const payload: any = responsePayload(response.data)
+    if (payload?.activity) winterWish.value = payload.activity
+    else await loadWinterWish(accountId)
+    return payload
+  }
+
   function refresh(accountId: string) {
     return load(accountId, true)
   }
@@ -2193,6 +2225,7 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     weatherFriends,
     weatherFriendsLoading,
     weatherFriendInspectingGid,
+    winterWish,
     actions,
     tabBadges,
     loading,
@@ -2207,6 +2240,9 @@ export const useActivityCenterStore = defineStore('activity-center', () => {
     refresh,
     loadDetails,
     loadWeatherFriends,
+    loadWinterWish,
+    drawWinterWish,
+    exchangeWinterWishGoods,
     claimPass,
     lightConstellation,
     claimSolarTerm,

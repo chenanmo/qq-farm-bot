@@ -50,6 +50,9 @@ test('偷好友只偷列出的地块：好友分支 is_all=false', async () => {
     assert.equal(req.is_all, false, '好友分支必须带 is_all=false（只偷列出的地块）');
     assert.deepEqual(req.land_ids.map(Number), [1, 2, 3]);
     assert.equal(Number(req.host_gid), 123);
+    assert.equal(req.mode, 2, '偷好友必须带 HARVEST_MODE_STEAL');
+    assert.equal(req.host_type, 0);
+    assert.equal(req.reason, 2, '好友农场进入原因');
 });
 
 test('回归护栏：自家收获仍是 is_all=true（不要一起改）', async () => {
@@ -65,4 +68,7 @@ test('回归护栏：自家收获仍是 is_all=true（不要一起改）', async
     assert.equal(req.is_all, true, '自家收获必须保持 is_all=true');
     assert.deepEqual(req.land_ids.map(Number), [4, 5]);
     assert.equal(Number(req.host_gid), 999);
+    assert.equal(req.mode, 1, '自家收获必须带 HARVEST_MODE_SELF');
+    assert.equal(req.host_type, 0);
+    assert.equal(req.reason, 0);
 });

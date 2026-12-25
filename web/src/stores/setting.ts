@@ -23,6 +23,7 @@ export interface AutomationConfig {
   ranch_feed_organic?: boolean
   ranch_feed_organic_stage?: RanchFeedStage
   ranch_clean?: boolean
+  ranch_decor_gift?: boolean
   ranch_stroke?: boolean
   ranch_friend_steal?: boolean
   ranch_friend_produce?: boolean
@@ -58,6 +59,10 @@ export interface AutomationConfig {
   friend_bad?: boolean
   friend_help_exp_limit?: boolean
   friend_help_protect_dog_ignore_exp_limit?: boolean
+  /** 密友 4 级自动帮收成熟作物 */
+  friend_close_help_harvest?: boolean
+  /** 密友 4 级自动帮种空地（用背包种子） */
+  friend_close_help_plant?: boolean
   pet_guard_dog_auto_switch?: boolean
   pet_food_auto_buy?: boolean
   pet_food_auto_feed?: boolean
@@ -82,10 +87,6 @@ export interface AutomationConfig {
   travel_auto_activate_collection?: boolean
   /** 藏品评分达标后自动领取档位奖励（一次打包领所有达标档） */
   travel_auto_claim_collection_score?: boolean
-  /** 琼酿换万金：每天自动领取黑布林种子 */
-  qingmei_auto_claim_seed?: boolean
-  /** 琼酿换万金：有黑布林时自动三轮酿造，分享后按 1.5 倍出售 */
-  qingmei_auto_brew_sell?: boolean
   /** 自动邀请同游：只邀请白名单里的好友，出发后 60 分钟窗口内有效 */
   travel_auto_invite?: boolean
   /** 自动接受同游邀请：只接受白名单里的好友 */

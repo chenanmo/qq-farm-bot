@@ -14,13 +14,19 @@ message GuideNode {
     repeated corepb.Item rewards = 5;
 }
 
+message WeakGuideNode {
+    int64 id = 1;
+    int32 status = 2;
+    repeated corepb.Item items = 3;
+}
+
 // --- 完成引导节点 ---
 message SetWeakGuideNodeCompleteRequest {
     int64 node_id = 1;
 }
 
 message SetWeakGuideNodeCompleteReply {
-    bool success = 1;
+    WeakGuideNode node = 1;
 }
 
 // --- 领取引导奖励 ---

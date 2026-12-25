@@ -68,3 +68,12 @@
 最终受影响的后端回归 36 项、前端回归 64 项通过；核心及客户端编译、前端类型检查、构建和修改文件 lint 通过。浏览器核对了分类、筛选、搜索、详情、评分奖励、悬停／点击说明、深色主题及 320 / 390 px 手机布局。真实数据目录 16 个 JSON 文件与本轮开始时的 SHA-256 一致。
 
 官方抓包与离线字节一致不等于长期在线验证，Node 宿主现有 ACEVM 能力限制保留。
+
+## 2026-12-25 按操作抓包复核并重做藏品写校验
+
+- 用 12-25 官方客户端抓包再次核对：`GetCollections` 请求为 `0a0101`；`UpgradeCollection` 请求为 `category=1, collection_id`；`ClaimCollectionReward` 请求为 `category=1`。与 `collectionpb.proto` 及后台编码一致，未改字段号。
+- 激活与升星共用 `UpgradeCollection`：回包 `category/collection_id/star_level/current_score` 固定存在，`own_count` 仅在非 0 时下发（proto3 省略默认值）。评分领取回包 `current_score/claimed_reward_score/claimed_scores` 与抓包一致，`total_rewards` 可为空。
+- 写流程改为：重新读 `GetCollections` → 校验当前星级、所需材料与用户确认的 `expectedCosts` → 发送写请求 → 只硬校验回包中的 category/collection_id/star_level（评分领取以回包字段为准）→ 再读一次 `GetCollections` 返回权威快照；回读失败或尚未反映新星级时使用回包 + 提交前快照兜底，不再因金币/副本余额的本地差额校验把已成功的写操作判成「结果无法确认」。
+- 未再本地预判金币/副本余额：由服务端拒绝不足；避免背包缓存滞后或读取时机导致可用操作被误挡。材料与确认消耗仍在校验范围内。
+- 旅行页藏品激活/升星/展示补充成功与失败 toast；自动激活与自动评分领取沿用服务层 `operateCollections`，自动任务键补上 `travel_auto_claim_collection_score`。
+- 回归：`core/tests/collections-capture.test.js` 覆盖升星（回包缺 `own_count`）、0→1 激活、评分领取、写后回读失败兜底与无可领跳过；另用 12-25 实际抓包对 QQ/WX 激活、升星、评分领取及请求字节逐项离线核对通过。

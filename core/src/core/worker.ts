@@ -21,7 +21,6 @@ const { isRanchMarketEnabled, RANCH_MARKET_SWITCH_BY_CURRENCY } = require('../co
 const { createScheduler, getSchedulerRegistrySnapshot } = require('../services/scheduler');
 const { isRareShopAutomationEnabled } = require('../services/rare-shop-auto');
 const { startTravelTimer } = require('../services/travel-auto');
-const { createQingMeiAutomation, isQingMeiAutomationEnabled, QINGMEI_CHECK_INTERVAL_MS } = require('../services/qingmei-auto');
 const { checkDailyShareStatus, getShareDailyState } = require('../services/share');
 const { refreshActivityWindows } = require('../services/activity-windows');
 const { resetSessionGains, recordOperation, initStatsWithPersistence, saveStats } = require('../services/stats');
@@ -717,9 +716,8 @@ async function runStartupSequence(canContinue: () => boolean = () => loginReady)
     }
 }
 
-const RARE_SHOP_CHECK_PHASE_MS = 7 * 60 * 1000;
-// 琼酿换万金 10 分钟一轮，相位取 46 分钟，避开节令/神秘商人/稀有商店/旅行的到期时刻。
-const QINGMEI_CHECK_PHASE_MS = 46 * 60 * 1000;
+// 登录后先等 5 秒再领当前货架，避开登录初始化期的请求高峰。
+const RARE_SHOP_INITIAL_DELAY_MS = 5 * 1000;
 // 凌晨捣乱单轮兜底：模块内部有 running 标志，即使旧轮次被判定超时也会自己退出。
 const BAD_NIGHT_ROUND_TIMEOUT_MS = 30 * 60 * 1000;
 // 狗粮检查：登录后检查一次，之后每天早上 08:00 再检查一次。
@@ -727,7 +725,8 @@ const DOG_FOOD_INITIAL_DELAY_MS = 60 * 1000;
 const DOG_FOOD_MORNING_MINUTES = 8 * 60;
 
 function stopRareShopTimer(): void {
-    workerScheduler.clear('rare_shop_interval');
+    workerScheduler.clear('rare_shop_initial');
+    workerScheduler.clear('rare_shop_cycle');
     workerScheduler.clear('rare_shop_after_save');
 }
 
@@ -738,80 +737,44 @@ function runRareShopTick(): Promise<void> {
         checkRareShopTick,
     } = require('../services/rare-shop-auto');
     if (!isRareShopAutomationEnabled(getAutomation())) return Promise.resolve();
-    // 稀有商店自动刷新/购买是低频后台任务，降到最低班次。
+    // 初始领取定时器已经触发过，清掉避免重复排程。
+    workerScheduler.clear('rare_shop_initial');
+    // 稀有商店自动领取是低频后台任务，降到最低班次。
     return runWithRequestClass('background', () => checkRareShopTick()).then((result: any) => {
         if (result.notifications?.length) {
             sendToMaster({ type: 'push_notify', candidates: result.notifications });
         }
+        scheduleRareShopCycle(result?.nextRefreshTime);
+    }, () => {
+        // 读取/购买失败也按重试间隔再试，避免整轮错过。
+        scheduleRareShopCycle(0);
+    });
+}
+
+/** 按服务端下次货架刷新时间安排下一次领取；已过期或缺失时按重试间隔。 */
+function scheduleRareShopCycle(nextRefreshTime: unknown): void {
+    const {
+        isRareShopAutomationEnabled,
+        resolveNextCycleDelayMs,
+    } = require('../services/rare-shop-auto');
+    if (!loginReady || !isRareShopAutomationEnabled(getAutomation())) return;
+    workerScheduler.clear('rare_shop_cycle');
+    const delayMs = resolveNextCycleDelayMs(nextRefreshTime, getServerTimeSec() * 1000);
+    workerScheduler.setTimeoutTask('rare_shop_cycle', delayMs, () => {
+        runExclusiveAutomationTask('rare_shop', runRareShopTick).catch(() => null);
     });
 }
 
 function startRareShopTimer(): void {
     const {
         isRareShopAutomationEnabled,
-        RARE_SHOP_CHECK_INTERVAL_MS,
     } = require('../services/rare-shop-auto');
     stopRareShopTimer();
     if (!loginReady || !isRareShopAutomationEnabled(getAutomation())) return;
-    workerScheduler.setIntervalTask('rare_shop_interval', RARE_SHOP_CHECK_INTERVAL_MS, () => {
+    // 新登录后先领一次当前货架；之后的领取由 scheduleRareShopCycle 按服务端刷新时间安排。
+    workerScheduler.setTimeoutTask('rare_shop_initial', RARE_SHOP_INITIAL_DELAY_MS, () => {
         runExclusiveAutomationTask('rare_shop', runRareShopTick).catch(() => null);
-    }, { phaseMs: RARE_SHOP_CHECK_PHASE_MS });
-}
-
-let qingMeiAutomation: any = null;
-
-async function runQingMeiTick(): Promise<void> {
-    if (!loginReady) return;
-    const automation = getAutomation() || {};
-    if (!isQingMeiAutomationEnabled(automation)) return;
-    if (!qingMeiAutomation) {
-        const {
-            getCurrentQingMeiActivity,
-            claimQingMeiDailySeed,
-            startQingMeiBrew,
-            continueQingMeiBrew,
-            settleQingMeiBrew,
-        } = require('../services/activity-center');
-        const { getServerTimeSec } = require('../utils/utils');
-        qingMeiAutomation = createQingMeiAutomation({
-            getActivity: getCurrentQingMeiActivity,
-            claimSeed: claimQingMeiDailySeed,
-            startBrew: (ingredients: Array<{ uid: string, count: number }>) => startQingMeiBrew(ingredients),
-            continueBrew: continueQingMeiBrew,
-            settleBrew: settleQingMeiBrew,
-            getServerTimeSec,
-            log,
-        });
-    }
-    try {
-        await qingMeiAutomation.runQingMeiAutomation({
-            claimSeed: automation.qingmei_auto_claim_seed === true,
-            brewSell: automation.qingmei_auto_brew_sell === true,
-        });
-    } catch (e: any) {
-        log('活动', `琼酿换万金自动任务失败: ${e.message}`, {
-            module: 'activity',
-            event: '琼酿换万金自动',
-            result: 'error',
-        });
-    }
-}
-
-function stopQingMeiTimer(): void {
-    workerScheduler.clear('qingmei_initial');
-    workerScheduler.clear('qingmei_interval');
-}
-
-function startQingMeiTimer(): void {
-    stopQingMeiTimer();
-    if (!loginReady || !isQingMeiAutomationEnabled(getAutomation())) return;
-    // 首跑 260s，避开登录后其他自动化首轮同步。
-    workerScheduler.setTimeoutTask('qingmei_initial', 260000, () => {
-        runExclusiveAutomationTask('qingmei', runQingMeiTick).catch(() => null);
     });
-    workerScheduler.setIntervalTask('qingmei_interval', QINGMEI_CHECK_INTERVAL_MS, () => {
-        runExclusiveAutomationTask('qingmei', runQingMeiTick).catch(() => null);
-    }, { phaseMs: QINGMEI_CHECK_PHASE_MS });
 }
 
 function startBusinessLoops(): void {
@@ -822,7 +785,6 @@ function startBusinessLoops(): void {
     startDailyRoutineTimer(false);
     startMysteryShopTimer();
     startRareShopTimer();
-    startQingMeiTimer();
     startPetDogSwitchTimer();
     startDogFoodTimer();
     startTravelTimer(workerScheduler, () => loginReady);
@@ -1031,7 +993,6 @@ function applyRuntimeConfig(snapshot: any, syncNow: boolean = false): number {
 
             startMysteryShopTimer();
             startRareShopTimer();
-            startQingMeiTimer();
             startTravelTimer(workerScheduler, () => loginReady);
             if (require('../services/rare-shop-auto').rareShopConfigChanged(prevAuto, nextAuto)) {
                 workerScheduler.setTimeoutTask('rare_shop_after_save', 800, () => {
@@ -1360,6 +1321,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getLands',
     'getIllustratedSnapshot',
     'getCollectionsSnapshot',
+    'getMsgBoardSnapshot',
     'getSolarCalendar',
     'getFriends',
     'getFriendsCache',
@@ -1388,6 +1350,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getCurrentWeatherActivity',
     'getCurrentQingMeiActivity',
     'getCurrentYishuHuanfuActivity',
+    'getWinterWishActivity',
     'getPetDiary',
     'getPetDiaryRecords',
     'getPetDiaryFriend',
@@ -1461,6 +1424,12 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'operateCollections':
                     result = await require('../services/collections').operateCollections(args[0], args[1]);
+                    break;
+                case 'getMsgBoardSnapshot':
+                    result = await require('../services/msgboard').getMsgBoardSnapshot(args[0] || {});
+                    break;
+                case 'operateMsgBoard':
+                    result = await require('../services/msgboard').operateMsgBoard(args[0], args[1] || {});
                     break;
                 case 'claimIllustratedRewards':
                     result = await require('../services/illustrated').claimIllustratedRewards(args[0]);
@@ -1701,6 +1670,15 @@ async function handleApiCall(msg: any): Promise<void> {
                     break;
                 case 'getCurrentYishuHuanfuActivity':
                     result = await require('../services/activity-center').getCurrentYishuHuanfuActivity();
+                    break;
+                case 'getWinterWishActivity':
+                    result = await require('../services/activity-center').getWinterWishActivity();
+                    break;
+                case 'drawWinterWish':
+                    result = await require('../services/activity-center').drawWinterWish(args[0]);
+                    break;
+                case 'exchangeWinterWishGoods':
+                    result = await require('../services/activity-center').exchangeWinterWishGoods(args[0], args[1]);
                     break;
                 case 'claimYishuHuanfuSeeds':
                     result = await require('../services/activity-center').claimYishuHuanfuSeeds();

@@ -28,6 +28,10 @@ export interface AutomationConfig extends RanchAutomationConfig {
   friend_help: boolean;
   friend_bad: boolean;
   friend_help_protect_dog_ignore_exp_limit: boolean;
+  /** 密友关系等级 >= 4 且对方未关闭权限时，巡查好友顺带帮收成熟作物 */
+  friend_close_help_harvest: boolean;
+  /** 密友关系等级 >= 4 且对方未关闭权限时，巡查好友用自己背包种子帮种空地 */
+  friend_close_help_plant: boolean;
   /** 护主犬礼包次数用完切比熊，次数恢复再切回护主犬。 */
   pet_guard_dog_auto_switch: boolean;
   /** 狗粮不足 2 天且背包没有狗粮时，自动购买 33 点券狗粮礼包。 */
@@ -57,10 +61,6 @@ export interface AutomationConfig extends RanchAutomationConfig {
   travel_auto_activate_collection: boolean;
   /** 藏品总评分达标后自动领取对应档位的评分奖励（一次打包领取所有达标档） */
   travel_auto_claim_collection_score: boolean;
-  /** 琼酿换万金：每天自动领取黑布林种子 */
-  qingmei_auto_claim_seed: boolean;
-  /** 琼酿换万金：有黑布林时自动三轮酿造，分享后按 1.5 倍出售 */
-  qingmei_auto_brew_sell: boolean;
   /** 自动邀请同游：只在出发后 60 分钟窗口内、且只邀请白名单里的好友 */
   travel_auto_invite: boolean;
   /** 自动接受同游邀请：只接受白名单里的好友，自己已在旅行中时不接受 */

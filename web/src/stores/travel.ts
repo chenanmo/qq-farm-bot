@@ -303,6 +303,10 @@ export interface TravelActivityDto {
   nextLevelExp: number
   /** 当前等级解锁的宠物特长 */
   levelSkills: TravelSkillDto[]
+  /** 游历等级加成（TravelService.GetTravelLevelBonus）；未读到为 null */
+  levelBonus: { durationReduce: number, baseExpBonus: number, letterProbBonus: number, hiddenRateBonus: number, fatigueReduce: number, foodCostReduce: number } | null
+  /** 格式化后的加成行（如「游历时长 -5%」）；无数据为空数组 */
+  levelBonusLines: string[]
   /** 当前守护中的宠物犬 id；非空时对应狗要先收回才能出游 */
   guardDogId: string
   dogs: TravelDogDto[]
@@ -613,7 +617,7 @@ export const useTravelStore = defineStore('travel', () => {
    */
   const SECTION_FIELDS = {
     trip: [
-      'trip', 'settlePending', 'level', 'exp', 'nextLevelExp', 'levelSkills',
+      'trip', 'settlePending', 'level', 'exp', 'nextLevelExp', 'levelSkills', 'levelBonus', 'levelBonusLines',
       'guardDogId', 'dogs', 'foods', 'toys', 'letters', 'wallet', 'invites',
     ],
     memory: [
