@@ -216,6 +216,8 @@ async function loadProto(): Promise<void> {
     types.UnlockItemsReply = root.lookupType('gamepb.itempb.UnlockItemsReply');
     types.PlantRequest = root.lookupType('gamepb.plantpb.PlantRequest');
     types.PlantReply = root.lookupType('gamepb.plantpb.PlantReply');
+    types.CheckCanHelpRequest = root.lookupType('gamepb.plantpb.CheckCanHelpRequest');
+    types.CheckCanHelpReply = root.lookupType('gamepb.plantpb.CheckCanHelpReply');
 
     // 商店
     types.ShopProfilesRequest = root.lookupType('gamepb.shoppb.ShopProfilesRequest');
@@ -257,6 +259,9 @@ async function loadProto(): Promise<void> {
         'ClaimCloseFriendRewardReply',
         'SetCloseFriendRemarkRequest',
         'SetCloseFriendRemarkReply',
+        'SetCloseFriendPrivilegeSettingRequest',
+        'SetCloseFriendPrivilegeSettingReply',
+        'CloseFriendPrivilegeSetting',
         'MarkCloseFriendApplicationsViewedRequest',
         'MarkCloseFriendApplicationsViewedReply',
         'MarkCloseFriendCandidatesViewedRequest',
@@ -430,6 +435,9 @@ async function loadProto(): Promise<void> {
         'YshfCommissionReply', 'YshfExchangeReply', 'YshfShareReply',
     ]) types[name] = root.lookupType(`gamepb.activitypb.${name}`);
     types.ActivityOperateReply = root.lookupType('gamepb.activitypb.ActivityOperateReply');
+    for (const name of ['ShareRewardArk', 'ShareRewardArkClickParam']) {
+        types[name] = root.lookupType(`gamepb.activitypb.${name}`);
+    }
     // CoreItem 是 corepb.Item 的短名：口令回包按 items 解，其它模块也可能复用。
     types.CoreItem = root.lookupType('corepb.Item');
     types.GiftCodeRedeemRequest = root.lookupType('gamepb.giftcode.RedeemGiftCodeRequest');

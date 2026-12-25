@@ -28,6 +28,10 @@ export interface AutomationConfig extends RanchAutomationConfig {
   friend_help: boolean;
   friend_bad: boolean;
   friend_help_protect_dog_ignore_exp_limit: boolean;
+  /** 密友关系等级 >= 4 且对方未关闭权限时，巡查好友顺带帮收成熟作物 */
+  friend_close_help_harvest: boolean;
+  /** 密友关系等级 >= 4 且对方未关闭权限时，巡查好友用自己背包种子帮种空地 */
+  friend_close_help_plant: boolean;
   /** 护主犬礼包次数用完切比熊，次数恢复再切回护主犬。 */
   pet_guard_dog_auto_switch: boolean;
   /** 狗粮不足 2 天且背包没有狗粮时，自动购买 33 点券狗粮礼包。 */

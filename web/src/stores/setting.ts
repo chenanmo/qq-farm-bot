@@ -58,6 +58,10 @@ export interface AutomationConfig {
   friend_bad?: boolean
   friend_help_exp_limit?: boolean
   friend_help_protect_dog_ignore_exp_limit?: boolean
+  /** 密友 4 级自动帮收成熟作物 */
+  friend_close_help_harvest?: boolean
+  /** 密友 4 级自动帮种空地（用背包种子） */
+  friend_close_help_plant?: boolean
   pet_guard_dog_auto_switch?: boolean
   pet_food_auto_buy?: boolean
   pet_food_auto_feed?: boolean

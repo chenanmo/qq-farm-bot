@@ -70,6 +70,8 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         friend_help: true,
         friend_bad: true,
         friend_help_protect_dog_ignore_exp_limit: true,
+        friend_close_help_harvest: true,
+        friend_close_help_plant: true,
         pet_guard_dog_auto_switch: false,
         pet_food_auto_buy: false,
         pet_food_auto_feed: false,

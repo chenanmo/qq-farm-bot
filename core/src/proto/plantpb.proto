@@ -263,6 +263,16 @@ message HarvestReply {
     int32 mode = 9;                // HarvestMode
 }
 
+// 密友帮收/帮种资格查询：只在非自己的真实玩家农场调用。
+message CheckCanHelpRequest {
+    int64 host_gid = 1;
+}
+
+message CheckCanHelpReply {
+    bool can_help_plant = 1;
+    bool can_help_harvest = 2;
+}
+
 // --- 浇水 ---
 message WaterLandRequest {
     repeated int64 land_ids = 1;

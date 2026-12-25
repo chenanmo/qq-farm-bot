@@ -277,6 +277,8 @@ function activityIconSrc(activity: ActivityDirectoryItemDto) {
     return '/activity-assets/milk-tea/logo.png'
   if (activity.gameplayKey === 'wish' || activity.gameplayKey === 'happy')
     return `/activity-assets/autumn/${activity.gameplayKey}.png`
+  if (activity.gameplayKey === 'winterwish')
+    return '/activity-assets/winter-wish/icon_skinLottery.png'
   return ''
 }
 const shortDateFormatter = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
