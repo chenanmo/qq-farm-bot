@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const STACK_VIEW_DIR = '/app/host-stack';
+const COMPOSE_FILE_CANDIDATES = ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml'];
 const STATE_DIR = process.env.FARM_UPDATER_STATE_DIR || '/app/updater';
 const STATE_FILE = path.join(STATE_DIR, 'state.json');
 const REQUEST_FILE = path.join(STATE_DIR, 'host-upgrade.request.json');
@@ -129,7 +130,7 @@ function resolveHostStackDir() {
     const self = inspectContainer(process.env.UPDATER_CONTAINER || os.hostname());
     const mount = self?.mounts.find(item => item && item.Destination === STACK_VIEW_DIR);
     if (mount?.Source) return String(mount.Source);
-    if (fs.existsSync(path.join(STACK_VIEW_DIR, 'docker-compose.yml')))
+    if (COMPOSE_FILE_CANDIDATES.some(name => fs.existsSync(path.join(STACK_VIEW_DIR, name))))
         throw new Error(`无法确定宿主机上的 compose 目录，请设置 HOST_STACK_DIR（挂载源: ${STACK_VIEW_DIR}）`);
     throw new Error('未找到挂载的 compose 目录 /app/host-stack');
 }
@@ -145,8 +146,30 @@ function resolveComposeProjectName(hostStackDir) {
     return basename || 'qq-farm';
 }
 
+function listDirNames(dir) {
+    try {
+        return fs.readdirSync(dir).filter(name => !name.startsWith('.')).slice(0, 20);
+    } catch {
+        return [];
+    }
+}
+
+export function resolveComposeFile() {
+    const configured = String(process.env.COMPOSE_FILE || '').trim();
+    if (configured) return path.join(STACK_VIEW_DIR, configured);
+    for (const name of COMPOSE_FILE_CANDIDATES) {
+        const candidate = path.join(STACK_VIEW_DIR, name);
+        if (fs.existsSync(candidate)) return candidate;
+    }
+    const entries = listDirNames(STACK_VIEW_DIR);
+    const tried = COMPOSE_FILE_CANDIDATES.join('、');
+    if (!entries.length)
+        throw new Error(`${STACK_VIEW_DIR} 为空或未挂载，找不到 compose 文件（查找过 ${tried}）`);
+    throw new Error(`${STACK_VIEW_DIR} 下没有 compose 文件（查找过 ${tried}），目录内容: ${entries.join(', ')}`);
+}
+
 function buildComposeCommand(args, hostStackDir, projectName) {
-    const composeFile = path.join(STACK_VIEW_DIR, 'docker-compose.yml');
+    const composeFile = resolveComposeFile();
     const envFile = path.join(STACK_VIEW_DIR, '.env');
     const cmd = [
         'compose',
@@ -579,6 +602,7 @@ export {
     updateApp,
     updateHost,
     STACK_VIEW_DIR,
+    COMPOSE_FILE_CANDIDATES,
     STATE_DIR,
     REQUEST_FILE,
     DISMISS_FILE,

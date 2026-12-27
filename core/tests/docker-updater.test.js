@@ -121,3 +121,22 @@ test('更新器回滚镜像引用正确处理 registry 端口和标签', async (
     assert.equal(updater.rollbackImageRef('chendarkdevil/qqfarm-app'), 'chendarkdevil/qqfarm-app:rollback');
     assert.equal(updater.rollbackImageRef('registry.example.com:5000/ns/app:latest'), 'registry.example.com:5000/ns/app:rollback');
 });
+
+test('更新器 compose 文件名：默认候选可覆盖，找不到时给出目录内容', async () => {
+    const updater = await import(pathToFileURL(path.resolve(__dirname, '../../tools/docker-updater.mjs')).href);
+    const previous = process.env.COMPOSE_FILE;
+    try {
+        process.env.COMPOSE_FILE = 'compose.prod.yml';
+        assert.equal(updater.resolveComposeFile(), path.join(updater.STACK_VIEW_DIR, 'compose.prod.yml'));
+        delete process.env.COMPOSE_FILE;
+        assert.deepEqual(updater.COMPOSE_FILE_CANDIDATES, ['docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml']);
+        // 容器内没有该目录时，报错必须说明查找过的文件名，而不是笼统的 no such file。
+        assert.throws(() => updater.resolveComposeFile(), (error) => {
+            assert.match(error.message, /找不到 compose 文件|没有 compose 文件/);
+            return true;
+        });
+    } finally {
+        if (previous === undefined) delete process.env.COMPOSE_FILE;
+        else process.env.COMPOSE_FILE = previous;
+    }
+});

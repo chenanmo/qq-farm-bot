@@ -163,6 +163,7 @@ UPDATER_IMAGE=你的DockerHub用户名/qqfarm-updater:latest
 | `UPDATE_CHECK_INTERVAL_MS` | `600000` | 更新检查间隔 |
 | `AUTO_UPDATE_APP` | `true` | 是否自动更新 app |
 | `HOST_STACK_DIR` | 自动识别 | 手动指定 compose 在宿主机上的绝对路径 |
+| `COMPOSE_FILE` | 自动探测 | 手动指定 compose 文件名（相对挂载目录，默认依次找 `docker-compose.yml`、`docker-compose.yaml`、`compose.yml`、`compose.yaml`） |
 
 ## 安全与排查
 
@@ -171,3 +172,4 @@ UPDATER_IMAGE=你的DockerHub用户名/qqfarm-updater:latest
 - 更新状态文件：`/opt/qq-farm/updater/state.json`
 - app 与 host 通过共享的 `/app/runtime/session-host.sock` 通信；app 重建时会自动 detach/attach 已有在线会话，正常不会断开游戏连接。
 - 如果自动识别不到宿主机 compose 目录，在 `.env` 中设置 `HOST_STACK_DIR=/opt/qq-farm` 后重启 updater。
+- 更新器报 `找不到 compose 文件` 时，说明挂载目录里没有它认识的文件名：先 `docker exec qqfarm-updater ls -la /app/host-stack` 看目录内容，再把 compose 改名成 `docker-compose.yml`，或在 `.env` 里设 `COMPOSE_FILE=实际文件名` 后重启 updater。
