@@ -122,6 +122,26 @@ test('更新器回滚镜像引用正确处理 registry 端口和标签', async (
     assert.equal(updater.rollbackImageRef('registry.example.com:5000/ns/app:latest'), 'registry.example.com:5000/ns/app:rollback');
 });
 
+test('手动更新 app：写入请求文件，更新中拒绝重复提交', () => {
+    const dir = tempStateDir();
+    try {
+        const requested = dockerUpdater.requestAppUpdate({ stateDir: dir });
+        const file = path.join(dir, dockerUpdater.APP_REQUEST_FILENAME);
+        assert.ok(fs.existsSync(file));
+        const payload = JSON.parse(fs.readFileSync(file, 'utf8'));
+        assert.ok(payload.requestId);
+        assert.equal(requested.app.updating, false);
+
+        writeState(dir, { app: { updating: true } });
+        assert.throws(() => dockerUpdater.requestAppUpdate({ stateDir: dir }), (error) => {
+            assert.equal(error.code, 'APP_UPDATE_IN_PROGRESS');
+            return true;
+        });
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test('更新器 compose 文件名：默认候选可覆盖，找不到时给出目录内容', async () => {
     const updater = await import(pathToFileURL(path.resolve(__dirname, '../../tools/docker-updater.mjs')).href);
     const previous = process.env.COMPOSE_FILE;

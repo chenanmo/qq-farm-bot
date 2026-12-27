@@ -164,6 +164,31 @@ export const useDockerUpdateStore = defineStore('docker-update', () => {
     }
   }
 
+  async function updateApp(): Promise<boolean> {
+    actionBusy.value = true
+    error.value = ''
+    try {
+      const { data } = await api.post('/api/system/update/docker/app/update', {}, {
+        timeout: 20000,
+        skipErrorToast: true,
+      } as any)
+      if (!data?.ok) {
+        error.value = getApiErrorMessage(data, '提交 app 更新请求失败')
+        return false
+      }
+      if (data.data)
+        status.value = data.data as DockerUpdaterStatus
+      return true
+    }
+    catch (e: any) {
+      error.value = getApiErrorMessage(e, '提交 app 更新请求失败')
+      return false
+    }
+    finally {
+      actionBusy.value = false
+    }
+  }
+
   function startPolling() {
     if (pollTimer)
       return
@@ -199,6 +224,7 @@ export const useDockerUpdateStore = defineStore('docker-update', () => {
     loadStatus,
     approveHost,
     dismissHost,
+    updateApp,
     startPolling,
     stopPolling,
     reset,

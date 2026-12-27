@@ -12,6 +12,7 @@ const { writeJsonFileAtomic } = require('./json-db');
 const STATE_FILENAME = 'state.json';
 const REQUEST_FILENAME = 'host-upgrade.request.json';
 const DISMISS_FILENAME = 'host-upgrade.dismiss.json';
+const APP_REQUEST_FILENAME = 'app-update.request.json';
 
 interface DockerUpdaterOptions {
     stateDir?: string;
@@ -181,12 +182,26 @@ function dismissHostUpdate(options: DockerUpdaterOptions = {}) {
     return buildStatus(stateDir);
 }
 
+function requestAppUpdate(options: DockerUpdaterOptions = {}) {
+    const stateDir = resolveUpdaterStateDir(options.stateDir);
+    const status = buildStatus(stateDir);
+    if (status.app.updating) throw updaterError('app 容器正在更新中，请稍候', 409, 'APP_UPDATE_IN_PROGRESS');
+    const now = options.now ? options.now() : Date.now();
+    writeJsonFileAtomic(path.join(stateDir, APP_REQUEST_FILENAME), {
+        requestId: crypto.randomUUID(),
+        requestedAt: now,
+    });
+    return buildStatus(stateDir);
+}
+
 module.exports = {
     STATE_FILENAME,
     REQUEST_FILENAME,
     DISMISS_FILENAME,
+    APP_REQUEST_FILENAME,
     resolveUpdaterStateDir,
     getDockerUpdaterStatus,
     approveHostUpdate,
     dismissHostUpdate,
+    requestAppUpdate,
 };

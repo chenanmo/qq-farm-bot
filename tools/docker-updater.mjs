@@ -16,6 +16,7 @@ const STATE_DIR = process.env.FARM_UPDATER_STATE_DIR || '/app/updater';
 const STATE_FILE = path.join(STATE_DIR, 'state.json');
 const REQUEST_FILE = path.join(STATE_DIR, 'host-upgrade.request.json');
 const DISMISS_FILE = path.join(STATE_DIR, 'host-upgrade.dismiss.json');
+const APP_REQUEST_FILE = path.join(STATE_DIR, 'app-update.request.json');
 
 const APP_SERVICE = process.env.APP_SERVICE || 'app';
 const HOST_SERVICE = process.env.HOST_SERVICE || 'host';
@@ -524,10 +525,35 @@ async function checkHost(state) {
     }
 }
 
+async function forceAppUpdate(state, hostStackDir) {
+    const running = inspectContainer(APP_CONTAINER);
+    pullImage(APP_IMAGE);
+    const latest = inspectImage(APP_IMAGE);
+    if (!latest?.id) throw new Error(`无法读取 app 镜像信息: ${APP_IMAGE}`);
+    state.app.latestImageId = latest.id;
+    state.app.latestRevision = String(latest.labels['org.opencontainers.image.revision'] || '');
+    if (running?.imageId && latest.id === running.imageId) {
+        state.app.updateAvailable = false;
+        state.app.blockedReason = '';
+        return;
+    }
+    await updateApp(state, hostStackDir, running, latest);
+}
+
 async function runTick(state, hostStackDir) {
     state.lastError = '';
     state.lastCheckAt = Date.now();
     await processControlRequests(state, hostStackDir);
+    if (readJsonFile(APP_REQUEST_FILE)) {
+        removeFile(APP_REQUEST_FILE);
+        try {
+            await forceAppUpdate(state, hostStackDir);
+        } catch (error) {
+            state.app.lastError = errorMessage(error);
+            state.app.lastResult = 'failed';
+            log('手动更新 app 失败', { error: state.app.lastError });
+        }
+    }
     try {
         await checkApp(state, hostStackDir);
     } catch (error) {
@@ -577,8 +603,11 @@ async function main() {
             // 目录解析失败时下次循环重新解析。
             if (/compose|HOST_STACK_DIR/i.test(errorMessage(error))) hostStackDir = '';
         }
-        for (let waited = 0; waited < CHECK_INTERVAL_MS && !stopping; waited += 1000)
+        for (let waited = 0; waited < CHECK_INTERVAL_MS && !stopping; waited += 1000) {
             await sleep(Math.min(1000, CHECK_INTERVAL_MS - waited));
+            // 手动更新请求不排队等满一个检查周期。
+            if (fs.existsSync(APP_REQUEST_FILE)) break;
+        }
     }
     log('更新器已停止');
 }
@@ -606,6 +635,7 @@ export {
     STATE_DIR,
     REQUEST_FILE,
     DISMISS_FILE,
+    APP_REQUEST_FILE,
     STATE_FILE,
     APP_IMAGE,
     HOST_IMAGE,

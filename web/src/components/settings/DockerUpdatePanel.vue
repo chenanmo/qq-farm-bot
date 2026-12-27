@@ -119,6 +119,16 @@ onMounted(() => {
               最近结果：{{ resultLabel(app.lastResult) }}
             </div>
           </div>
+          <div v-if="!app?.updating" class="mt-3 flex justify-end">
+            <BaseButton
+              size="sm"
+              variant="primary"
+              :loading="actionBusy"
+              @click="dockerUpdateStore.updateApp()"
+            >
+              立即更新
+            </BaseButton>
+          </div>
         </div>
 
         <div class="rounded-md border p-3">

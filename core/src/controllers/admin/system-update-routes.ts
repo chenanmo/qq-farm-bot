@@ -85,6 +85,15 @@ function mountSystemUpdateRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
+    app.post('/api/system/update/docker/app/update', authRequired, async (_req: Request, res: Response) => {
+        try {
+            const data = dockerUpdater.requestAppUpdate();
+            res.json({ ok: true, data });
+        } catch (err: any) {
+            sendUpdateError(res, err);
+        }
+    });
+
     app.post('/api/system/update/rollback', authRequired, async (req: Request, res: Response) => {
         try {
             const data = await systemUpdate.rollbackSystemRelease(req.body?.releaseId);
