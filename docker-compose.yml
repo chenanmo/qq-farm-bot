@@ -49,7 +49,7 @@ services:
       - FARM_UPDATER_STATE_DIR=/app/updater
       - FARM_RELEASE_ID=docker
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:3007/api/game-version"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3007/api/game-version"]
       interval: 30s
       timeout: 10s
       retries: 3
