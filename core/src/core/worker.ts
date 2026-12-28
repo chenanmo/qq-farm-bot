@@ -2225,7 +2225,7 @@ function syncStatus(force: boolean = false): void {
         friendQuiet,
         helpQuiet: friendQuiet,
         stealQuiet: friendQuiet,
-        badQuiet: false,
+        badQuiet: friendQuiet,
     };
 
     fullStats.automation = auto;

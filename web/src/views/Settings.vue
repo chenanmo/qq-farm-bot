@@ -2432,11 +2432,6 @@ onBeforeUnmount(() => {
                   size="small"
                 />
               </div>
-              <BaseSwitch
-                v-model="localStrategySettings.friendQuietHours.continueFarm"
-                label="静默时继续农场巡查"
-                :disabled="!localStrategySettings.friendQuietHours.enabled"
-              />
             </div>
 
             <div class="border-t pt-3 space-y-3 dark:border-gray-700">

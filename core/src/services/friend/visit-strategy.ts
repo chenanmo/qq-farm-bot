@@ -235,10 +235,10 @@ export function inFriendQuietHours(now?: Date): boolean {
     return cur >= start || cur < end; // 跨天时段
 }
 
-export function inFarmQuietHours(now?: Date): boolean {
-    if (!inFriendQuietHours(now)) return false;
-    const cfg: any = getFriendQuietHours();
-    return cfg.continueFarm === false;
+// 静默时段只作用于好友类任务（农场好友、牧场好友、餐厅好友及未来新增的好友自动化）；
+// 非好友任务（自家农场/牧场/餐厅）不受影响，continueFarm 仅保留兼容旧配置，不再参与判断。
+export function inFarmQuietHours(_now?: Date): boolean {
+    return false;
 }
 
 // ============ 好友土地分析 ============
