@@ -605,8 +605,8 @@ async function main() {
         }
         for (let waited = 0; waited < CHECK_INTERVAL_MS && !stopping; waited += 1000) {
             await sleep(Math.min(1000, CHECK_INTERVAL_MS - waited));
-            // 手动更新请求不排队等满一个检查周期。
-            if (fs.existsSync(APP_REQUEST_FILE)) break;
+            // 手动更新 / 确认升级 host 的请求不排队等满一个检查周期。
+            if (fs.existsSync(APP_REQUEST_FILE) || fs.existsSync(REQUEST_FILE) || fs.existsSync(DISMISS_FILE)) break;
         }
     }
     log('更新器已停止');
