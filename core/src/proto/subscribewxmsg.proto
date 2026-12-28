@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package gamepb.subscribewxmsg;
+
+// 1.19.0.8 新增的订阅消息状态查询（回包为 3 条 {1:{1:bytes,2:1}, ...}）。
+message GetSubscribeMessageStatusRequest {}
+
+message SubscribeMessageItem {
+    bytes field_1 = 1;
+    int64 field_2 = 2;
+}
+
+message GetSubscribeMessageStatusReply {
+    repeated SubscribeMessageItem items = 1;
+}

@@ -54,14 +54,25 @@ message GameFriend {
     int64 last_active_time = 19;
     gamepb.weatherpb.WeatherStatus weather = 20;
     BigFarmStatus big_farm_status = 23;
-    // field 11 reserved
+    int64 field_11 = 11;  // 1.19.0.8 实测 = 1（原 reserved）
     // Illustrated illustrated = 12;  // 略
     // repeated AvatarFrame equip_avatar_frames = 13;  // 略
+    // 1.19.0.8 实测新增（GetAll / ReportPlaymates 均出现，语义未确认）：
+    int64 field_17 = 17;
+    int64 field_25 = 25;
+    int64 field_26 = 26;
+    int64 field_27 = 27;
+    bytes field_28 = 28;
+    bytes field_29 = 29;
+    bytes field_31 = 31;
+    bytes field_32 = 32;
+    bytes field_101 = 101;  // 1.19.0.8 实测：47B 子消息列表
 }
 
 message FriendIllustrated {
     int64 current = 1;
     int64 target = 2;
+    int64 field_3 = 3;  // 1.19.0.8 实测新增（270/320/260）
 }
 
 message FriendTitle {
@@ -94,6 +105,10 @@ message GetAllReply {
     repeated GameFriend game_friends = 1;
     // repeated Invitation invitations = 2;  // 略
     int64 application_count = 3;
+    // 1.19.0.8 实测新增：
+    repeated bytes field_4 = 4;
+    repeated bytes field_5 = 5;
+    int64 field_6 = 6;
 }
 
 // --- 获取指定游戏好友 (通过GID列表) ---
@@ -104,6 +119,7 @@ message GetGameFriendsRequest {
 
 message GetGameFriendsReply {
     repeated GameFriend game_friends = 1;
+    int64 field_2 = 2;  // 1.19.0.8 实测 = 3
     int64 application_count = 3;
 }
 
@@ -196,4 +212,24 @@ message FriendApplicationReceivedNotify {
 // 好友添加成功通知 (对方同意后)
 message FriendAddedNotify {
     repeated GameFriend friends = 1;
+}
+
+// 1.19.0.8 新增：好友简要信息（回包 {1:{}, 2:1}，具体字段未确认）。
+message GetBriefInfoRequest {
+    int64 field_1 = 1;  // 实测 = 1
+}
+message GetBriefInfoReply {
+    bytes field_1 = 1;
+    int64 field_2 = 2;
+}
+
+// 1.19.0.8 新增：同玩好友上报（回包 1 为 GameFriend 列表）。
+message ReportPlaymatesRequest {
+    bytes field_1 = 1;
+    bytes field_2 = 2;
+    int64 field_3 = 3;
+}
+message ReportPlaymatesReply {
+    repeated GameFriend field_1 = 1;
+    int64 field_3 = 3;
 }

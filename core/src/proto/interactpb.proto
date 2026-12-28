@@ -29,6 +29,9 @@ message InteractRecordsRequest {
 
 message InteractRecordsReply {
     repeated InteractRecord records = 1;
+    // 1.19.0.8 实测新增：
+    repeated bytes field_2 = 2;
+    repeated bytes field_3 = 3;
 }
 
 // --- 获取互动信息 ---
@@ -75,3 +78,10 @@ message GetInteractSummaryReply {
 message DismissInteractPopupRequest {}
 
 message DismissInteractPopupReply {}
+
+// 1.19.0.8 新增推送：{1: 1, 2: 时间戳, 3: 2}，字段语义未确认。
+message InteractNewRecordNotify {
+    int64 field_1 = 1;
+    int64 field_2 = 2;
+    int64 field_3 = 3;
+}

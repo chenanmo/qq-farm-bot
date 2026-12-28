@@ -151,9 +151,9 @@ export const useRanchStore = defineStore('ranch', () => {
     return submit(accountId, action, input, { direct: true }, { quiet: true })
   }
 
-  async function runManualPatrol(accountId: string) {
+  async function runManualPatrol(accountId: string, scope: 'own' | 'friends' = 'own') {
     if (!accountId) return null
-    const res = await api.post('/api/ranch/manual-patrol', {}, { headers: { 'x-account-id': accountId } })
+    const res = await api.post('/api/ranch/manual-patrol', { scope }, { headers: { 'x-account-id': accountId } })
     if (!res.data?.ok) throw new Error(getApiErrorMessage(res.data, '手动巡查启动失败'))
     return res.data.data
   }

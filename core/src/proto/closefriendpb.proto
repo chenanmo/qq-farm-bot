@@ -87,6 +87,7 @@ message CloseFriend {
     int64 level = 12;           // 对方玩家等级
     repeated gamepb.avatarframepb.AvatarFrame equip_avatar_frames = 13;
     CloseFriendPrivilegeSetting privilege_setting = 15; // 新版客户端 f15（旧版此处是空 remark）
+    bytes field_14 = 14;  // 1.19.0.8 实测新增
 }
 
 message GetCloseFriendsRequest {

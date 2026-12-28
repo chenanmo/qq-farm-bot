@@ -8,8 +8,8 @@ export {};
 const { RANCH_SWITCH_KEYS, RANCH_MARKET_SWITCH_KEYS, RANCH_MARKET_SWITCH_BY_CURRENCY, RANCH_NEAR_HARVEST_MS, isRanchMarketEnabled } = require('../../config/ranch-automation');
 const { getAutomation, getRanchFriendBlacklist } = require('../../models/store');
 const { inScene, isUnlocked } = require('./transport');
-const { loadRaw, isPendingShed, shedAwaitingActivation, snapshot, inventory, catalog, market, readMarketRotation, balance } = require('./state');
-const { cubMap, quantity } = require('./model');
+const { loadRaw, loadBag, isPendingShed, shedAwaitingActivation, snapshot, inventory, catalog, market, readMarketRotation, balance } = require('./state');
+const { cubMap, animalMap, quantity, canMap } = require('./model');
 const { prepareAction, operate } = require('./actions');
 const { getServerTimeSec, log, randomDelay } = require('../../utils/utils');
 const { getShopGoodsById } = require('../../config/gameConfig');
@@ -19,6 +19,8 @@ const daily = require('./daily');
 const interactions = require('./friends');
 
 let nextCheckAt = 0;
+// 好友牧场互动单独计时：自家巡查与好友巡查各自按自己的间隔推进。
+let nextFriendCheckAt = 0;
 // 已完成阶段只对当前游戏日有效：跨日必须重新检查每日任务/分享/福利，
 // 否则上一轮让路时留下的 phase 标记会把新一天的领取一直跳过。
 let dailyPhaseDateKey = '';
@@ -36,6 +38,15 @@ let ownRecheckUsed = false;
 const completedPhases = new Set<string>();
 const completedSteps = new Set<string>();
 const pendingBookKinds = new Set<'normal' | 'giant'>();
+/** 罐头桶满记忆：bucketId(7003 普通 / 7004 有机) -> 记满时桶内剩余秒数。
+ *  桶被喂养消耗、剩余秒数下降后自动解除；未下降前跳过该桶的所有罐头，避免每轮空打 1003002。 */
+const canBucketFullAt = new Map<number, bigint>();
+function canBucketId(itemId: number): number {
+    const config = canMap.get(Number(itemId));
+    return config?.feed_type === '有机罐头' ? 7004 : 7003;
+}
+const BOOK_CHECK_INTERVAL_MS = 5 * 60_000;
+let nextBookCheckAt = 0;
 let shedCheckPending = true;
 let shedNotifyRevision = 0;
 const PATROL_SLICE_MS = 5000;
@@ -137,28 +148,51 @@ function noteMarketVisit(raw: any): boolean {
 }
 const due = (state: any) => !state.doneToday && Date.now() >= (state.nextCheckAt || 0);
 
+/** 自家巡查与好友互动是否还有未做的事：两条循环各自判断，独立计时。 */
+function pendingBreakdown(): { own: boolean; friend: boolean } {
+    const auto = getAutomation();
+    const friendSwitches = new Set<string>(Object.values(FRIEND_CONTROLS));
+    const strokeReset = auto.ranch_stroke ? interactions.getInteractionQuotaResetAt('stroke') : 0;
+    const mosquitoReset = auto.ranch_friend_mosquito ? interactions.getInteractionQuotaResetAt('putMosquito') : 0;
+    const friend = Boolean(auto.ranch_friend_steal || auto.ranch_friend_produce || auto.ranch_friend_clean
+        || auto.ranch_stroke && !strokeReset || auto.ranch_friend_mosquito && !mosquitoReset);
+    const work = RANCH_SWITCH_KEYS.some((key: string) => !friendSwitches.has(key) && ![
+        'ranch_task', 'ranch_illustrated', 'ranch_share', 'ranch_daily_benefit', 'ranch_activate_shed', 'ranch_grass_buy',
+        'ranch_market_organic', ...RANCH_MARKET_SWITCH_KEYS,
+    ].includes(key) && auto[key]);
+    const own = Boolean(work || auto.ranch_activate_shed && shedCheckPending || auto.ranch_illustrated && pendingBookKinds.size > 0
+        || auto.ranch_task && due(daily.getTaskRoutineState()) || auto.ranch_share && due(daily.getShareRoutineState())
+        || auto.ranch_daily_benefit && due(daily.getBenefitRoutineState())
+        || isRanchMarketEnabled(auto) && marketCheckPending);
+    return { own, friend };
+}
+
 function getRoutineState(): any {
-    if (!isUnlocked()) return { doneToday: true, nextCheckAt: Infinity };
+    if (!isUnlocked()) return { doneToday: true, nextCheckAt: Infinity, ownNextCheckAt: Infinity, friendNextCheckAt: Infinity };
     const auto = getAutomation();
     const strokeReset = auto.ranch_stroke ? interactions.getInteractionQuotaResetAt('stroke') : 0;
     const mosquitoReset = auto.ranch_friend_mosquito ? interactions.getInteractionQuotaResetAt('putMosquito') : 0;
-    const work = auto.ranch_stroke && !strokeReset || auto.ranch_friend_mosquito && !mosquitoReset
-        || RANCH_SWITCH_KEYS.some((key: string) => ![
-            'ranch_task', 'ranch_illustrated', 'ranch_share', 'ranch_daily_benefit', 'ranch_activate_shed', 'ranch_grass_buy',
-            'ranch_market_organic', ...RANCH_MARKET_SWITCH_KEYS, 'ranch_stroke', 'ranch_friend_mosquito',
-        ].includes(key) && auto[key]);
-    const routineDue = work || auto.ranch_activate_shed && shedCheckPending || auto.ranch_illustrated && pendingBookKinds.size > 0
-        || auto.ranch_task && due(daily.getTaskRoutineState()) || auto.ranch_share && due(daily.getShareRoutineState())
-        || auto.ranch_daily_benefit && due(daily.getBenefitRoutineState());
-    const pending = routineDue || isRanchMarketEnabled(auto) && marketCheckPending;
+    const { own, friend } = pendingBreakdown();
+    const ownNext = own ? nextCheckAt : Infinity;
+    const friendNext = friend ? nextFriendCheckAt : Infinity;
+    const pending = own || friend;
     return {
         doneToday: !pending,
-        nextCheckAt: pending ? nextCheckAt : Math.min(strokeReset || Infinity, mosquitoReset || Infinity),
+        nextCheckAt: pending ? Math.min(ownNext, friendNext) : Math.min(strokeReset || Infinity, mosquitoReset || Infinity),
+        ownNextCheckAt: ownNext,
+        friendNextCheckAt: friendNext,
     };
 }
 
-function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: number): any {
-    const strategy = settings.ranch_strategy === 'bag_priority' ? settings.ranch_bag_fallback : settings.ranch_strategy;
+function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: number, bookTargetAnimalId?: number | null): any {
+    if (settings.ranch_strategy === 'book_priority' && bookTargetAnimalId) {
+        const target = goods.find(good => good.available && good.animal?.enable_flag
+            && good.animal.id === bookTargetAnimalId && good.animal.husbandry_type === (kind === 1 ? '窝' : '棚')
+            && good.price.id === 1007 && BigInt(good.price.count) > 0n);
+        return target || undefined;
+    }
+    const strategy = settings.ranch_strategy === 'bag_priority' ? settings.ranch_bag_fallback
+        : settings.ranch_strategy === 'book_priority' ? 'level' : settings.ranch_strategy;
     const preferred = kind === 1 ? settings.ranch_coop_animal : settings.ranch_shed_animal;
     const candidates = goods.filter(good => good.available && good.animal?.enable_flag
         && good.animal.husbandry_type === (kind === 1 ? '窝' : '棚') && good.price.id === 1007 && BigInt(good.price.count) > 0n);
@@ -167,10 +201,10 @@ function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: numbe
     return candidates.sort((a, b) => level(b) - level(a) || b.animal.id - a.animal.id)[0];
 }
 
-function randomCheckIntervalMs(auto: RanchAutomationConfig): number {
+function randomCheckIntervalMs(auto: RanchAutomationConfig, scope: 'own' | 'friends' = 'own'): number {
     const legacy = Math.max(1, Number(auto.ranch_check_minutes) || 5) * 60;
-    const rawMin = Number(auto.ranch_check_min_seconds) || legacy;
-    const rawMax = Number(auto.ranch_check_max_seconds) || legacy;
+    const rawMin = Number(scope === 'friends' ? auto.ranch_friend_check_min_seconds : auto.ranch_check_min_seconds) || legacy;
+    const rawMax = Number(scope === 'friends' ? auto.ranch_friend_check_max_seconds : auto.ranch_check_max_seconds) || legacy;
     const min = Math.max(1, Math.min(rawMin, rawMax));
     const max = Math.max(min, Math.max(rawMin, rawMax));
     return (min + Math.floor(Math.random() * (max - min + 1))) * 1000;
@@ -183,19 +217,30 @@ interface RunOptions {
     force?: boolean;
     /** 面板手动巡查：结束后恢复原来的下一次巡查时间，不改变定时器。 */
     preserveSchedule?: boolean;
+    /** 只跑一条循环：'own' 自家牧场、'friends' 好友牧场；不传按到期情况各自判断。 */
+    scope?: 'own' | 'friends';
 }
 
 async function run(options: RunOptions = {}): Promise<void> {
     const savedNextCheckAt = nextCheckAt;
+    const savedNextFriendCheckAt = nextFriendCheckAt;
     try {
         return await runInner(options);
     } finally {
-        if (options.preserveSchedule) nextCheckAt = savedNextCheckAt;
+        if (options.preserveSchedule) {
+            nextCheckAt = savedNextCheckAt;
+            nextFriendCheckAt = savedNextFriendCheckAt;
+        }
     }
 }
 
 async function runInner(options: RunOptions = {}): Promise<void> {
-    if (!options.force && getRoutineState().doneToday) return;
+    const auto: RanchAutomationConfig = getAutomation();
+    // 自家牧场与好友牧场是两条独立循环：各自按自己的到期时间和间隔推进。
+    const { own: ownPending, friend: friendPending } = pendingBreakdown();
+    const runOwn = options.scope !== 'friends' && Boolean(options.force || ownPending);
+    const runFriends = options.scope !== 'own' && Boolean(options.force || friendPending);
+    if (!runOwn && !runFriends) return;
     const today = daily.getDateKey();
     if (dailyPhaseDateKey !== today) {
         dailyPhaseDateKey = today;
@@ -203,13 +248,15 @@ async function runInner(options: RunOptions = {}): Promise<void> {
         completedPhases.delete('share');
         completedPhases.delete('benefit');
     }
-    const auto: RanchAutomationConfig = getAutomation();
     if (!cycleStartedAt) cycleStartedAt = Date.now();
-    nextCheckAt = cycleStartedAt + randomCheckIntervalMs(auto);
+    if (runOwn) nextCheckAt = cycleStartedAt + randomCheckIntervalMs(auto, 'own');
+    if (runFriends) nextFriendCheckAt = cycleStartedAt + randomCheckIntervalMs(auto, 'friends');
     const shedNotifyAtStart = shedNotifyRevision;
     try {
         if (options.canContinue?.() === false || Date.now() >= (options.farmDeadline?.() ?? Infinity)) {
-            nextCheckAt = Date.now() + SCENE_REENTRY_MS;
+            const retryAtMs = Date.now() + SCENE_REENTRY_MS;
+            if (runOwn) nextCheckAt = retryAtMs;
+            if (runFriends) nextFriendCheckAt = retryAtMs;
             return;
         }
         await inScene(async (cells: any) => {
@@ -234,13 +281,20 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                 if (done === false) return;
                 completedPhases.add(name);
             }
+            async function claimDailyRewards(): Promise<void> {
+                if (cycleChanged && !completedPhases.has('tasks')) daily.markTasksChanged();
+                await phase('tasks', async () => { if (enabled('ranch_task') && due(daily.getTaskRoutineState())) { checkpoint(); await daily.claimTasks(); markStep(); } });
+                await phase('share', async () => { if (enabled('ranch_share') && due(daily.getShareRoutineState())) { checkpoint(); await daily.claimShare(); markStep(); } });
+                await phase('benefit', async () => { if (enabled('ranch_daily_benefit') && due(daily.getBenefitRoutineState())) { checkpoint(); await daily.claimBenefit(); markStep(); } });
+            }
             checkpoint();
+            let nextActionAt = Infinity;
+            if (runOwn) {
             let raw = await loadRaw(cells);
             const available = (id: number) => {
                 const funds = balance(raw.bag, id);
                 return BigInt(funds.total) - BigInt(funds.locked) - BigInt(reservations.forCurrentAccount().reserved(`item:${id}`));
             };
-            let nextActionAt = Infinity;
             const updateDeadline = (reopenOwn = false) => {
                 const state = snapshot(raw);
                 const normalStage = auto.ranch_feed_normal && available(7003) > 0n && auto.ranch_feed_normal_stage;
@@ -333,6 +387,13 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                     const canBucketFull = action === 'useCan' && error.code === 1003002
                         && /罐头容器已(?:达到上限|满)/.test(error.errorMessage ?? error.message);
                     if (canBucketFull || ['INSUFFICIENT_BALANCE', 'RESERVE_PROTECTED', 'PENDING_CONFIRMATION', 'RANCH_OFFER_CHANGED', 'RANCH_EXCHANGE_UNAVAILABLE', 'GOODS_UNAVAILABLE', 'RANCH_STATE_CHANGED', 'RANCH_DECOR_NOT_FOUND', 'RANCH_DECOR_NO_GIFT'].includes(error.code)) {
+                        if (canBucketFull) {
+                            const itemId = Number(input.itemId);
+                            if (canMap.has(itemId)) {
+                                const bucketId = canBucketId(itemId);
+                                canBucketFullAt.set(bucketId, available(bucketId));
+                            }
+                        }
                         if (action === 'claimIllustrated' && error.code === 'RANCH_OFFER_CHANGED') pendingBookKinds.add(input.kind);
                         completedSteps.add(step);
                         markStep(action);
@@ -439,7 +500,13 @@ async function runInner(options: RunOptions = {}): Promise<void> {
 
             if (enabled('ranch_buy')) {
                 const bagFirst = auto.ranch_strategy === 'bag_priority';
-                const pens: any[] = raw.cells.facilities.filter((f: any) => f.state === 1 && f.ranch?.animal_count < f.ranch?.capacity);
+                // 图鉴优先：按图鉴顺序盯着第一只 giant 未解锁的动物一直养，全部解完退回等级策略。
+                const bookTarget = auto.ranch_strategy === 'book_priority'
+                    ? await require('./book').getBookTargetAnimalId()
+                    : null;
+                const bookKind = bookTarget ? animalMap.get(bookTarget)?.husbandry_type : '';
+                const pens: any[] = raw.cells.facilities.filter((f: any) => f.state === 1 && f.ranch?.animal_count < f.ranch?.capacity
+                    && (!bookTarget || (bookKind === '窝' ? 1 : 2) === Number(f.ranch?.husbandry_type)));
                 const vacancies = (id: string) => {
                     const ranch = raw.cells.facilities.find((f: any) => quantity(f.instance_id) === id)?.ranch;
                     return ranch ? Math.max(0, ranch.capacity - ranch.animal_count) : 0;
@@ -467,14 +534,16 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                 // 续跑也按最新空位放养。先处理两种设施的背包库存，之后才读取购买备选。
                 const purchasePens = [];
                 for (const pen of pens) {
-                    if ((!bagFirst || await placeCubs(pen)) && vacancies(quantity(pen.instance_id)) > 0) purchasePens.push(pen);
+                    const placed = bookTarget ? await placeCubs(pen, bookTarget) : (!bagFirst || await placeCubs(pen));
+                    if (placed && vacancies(quantity(pen.instance_id)) > 0) purchasePens.push(pen);
                 }
                 if (purchasePens.length) await phase('buy', async () => {
                     checkpoint();
                     const shop = await catalog(raw, 5);
                     for (const pen of purchasePens) {
-                        const selected = selectAnimal(shop.goods, auto, pen.ranch.husbandry_type);
-                        if (!selected || !bagFirst && !await placeCubs(pen, selected.animal.id)) continue;
+                        const selected = selectAnimal(shop.goods, auto, pen.ranch.husbandry_type, bookTarget);
+                        if (!selected) continue;
+                        if (bookTarget ? !await placeCubs(pen, selected.animal.id) : (!bagFirst && !await placeCubs(pen, selected.animal.id))) continue;
                         const id = quantity(pen.instance_id);
                         const count = affordable(selected, Math.min(vacancies(id), selected.maxCount, selected.remaining ?? Infinity));
                         if (count > 0) await act('ranch_buy', 'buy', { shopId: 5, goodsId: selected.id, count, autoPlace: true }, 1007, `${id}:${available(1007)}`);
@@ -513,8 +582,16 @@ async function runInner(options: RunOptions = {}): Promise<void> {
             await phase('cans', async () => {
                 if (enabled('ranch_fill_cans')) {
                     for (const item of inventory(raw).filter((item: any) => item.can && !item.locked)) {
+                        const bucketId = canBucketId(Number(item.id));
+                        const bucketRemaining = available(bucketId);
+                        const fullAt = canBucketFullAt.get(bucketId);
+                        // 桶满记忆：记满后若剩余秒数还没被喂养消耗下来，跳过该桶；已下降则解除记忆允许重试。
+                        if (fullAt !== undefined) {
+                            if (bucketRemaining >= fullAt) continue;
+                            canBucketFullAt.delete(bucketId);
+                        }
                         const count = Number(BigInt(item.count) < available(item.id) ? BigInt(item.count) : available(item.id));
-                        if (count > 0) await act('ranch_fill_cans', 'useCan', { uid: item.uid, count });
+                        if (count > 0) await act('ranch_fill_cans', 'useCan', { uid: item.uid, count, itemId: item.id });
                     }
                 }
             });
@@ -537,12 +614,8 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                 await act('ranch_feed_organic', 'feed', { all: true, bucketType: 1 });
             });
 
-            async function claimDailyRewards(): Promise<void> {
-                if (cycleChanged && !completedPhases.has('tasks')) daily.markTasksChanged();
-                await phase('tasks', async () => { if (enabled('ranch_task') && due(daily.getTaskRoutineState())) { checkpoint(); await daily.claimTasks(); markStep(); } });
-                await phase('share', async () => { if (enabled('ranch_share') && due(daily.getShareRoutineState())) { checkpoint(); await daily.claimShare(); markStep(); } });
-                await phase('benefit', async () => { if (enabled('ranch_daily_benefit') && due(daily.getBenefitRoutineState())) { checkpoint(); await daily.claimBenefit(); markStep(); } });
-            }
+            } // end if (runOwn)
+            if (runFriends) {
             // 大名单会跨多个切片，到期的每日奖励在继续巡查前先执行。
             if (pendingFriend || friendVisits > 0) await claimDailyRewards();
             await phase('friends', async () => {
@@ -638,43 +711,55 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                     }
                 }
             });
+            } // end if (runFriends)
 
-            await claimDailyRewards();
             lastCycleEndAt = Date.now();
-            const bookDue = enabled('ranch_illustrated') && pendingBookKinds.size > 0;
-            const shedDue = enabled('ranch_activate_shed') && shedCheckPending && shedNotifyAtStart !== shedNotifyRevision;
-            const nextRoutine = Math.min(nextCheckAt, nextActionAt, cycleChanged ? lastCycleEndAt + 30_000 : Infinity);
-            nextCheckAt = Math.max(lastCycleEndAt + SCENE_REENTRY_MS, bookDue || shedDue ? lastCycleEndAt : nextRoutine);
+            if (runOwn) {
+                await claimDailyRewards();
+                const bookDue = enabled('ranch_illustrated') && pendingBookKinds.size > 0;
+                const shedDue = enabled('ranch_activate_shed') && shedCheckPending && shedNotifyAtStart !== shedNotifyRevision;
+                const nextRoutine = Math.min(nextCheckAt, nextActionAt, cycleChanged ? lastCycleEndAt + 30_000 : Infinity);
+                nextCheckAt = Math.max(lastCycleEndAt + SCENE_REENTRY_MS, bookDue || shedDue ? lastCycleEndAt : nextRoutine);
+            }
+            if (runFriends) nextFriendCheckAt = Math.max(nextFriendCheckAt, lastCycleEndAt + SCENE_REENTRY_MS);
             retryAt = 0;
-            resetCycle();
+            // 只跑了自家循环时保留正在进行的好友巡查进度，反之亦然。
+            resetCycle(runOwn && !runFriends);
         });
     } catch (error: any) {
         if (error.code === 'RANCH_PATROL_YIELD') {
-            nextCheckAt = Date.now() + SCENE_REENTRY_MS;
+            const retryAtMs = Date.now() + SCENE_REENTRY_MS;
+            if (runOwn) nextCheckAt = retryAtMs;
+            if (runFriends) nextFriendCheckAt = retryAtMs;
             return;
         }
-        resetCycle(pendingFriend !== null);
+        resetCycle(pendingFriend !== null || (runOwn && !runFriends));
         if (error.code === 'RANCH_AUTOMATION_DISABLED') return;
-        nextCheckAt = Date.now() + Math.max(randomCheckIntervalMs(auto), 10 * 60_000);
-        retryAt = nextCheckAt;
+        if (runOwn) nextCheckAt = Date.now() + Math.max(randomCheckIntervalMs(auto, 'own'), 10 * 60_000);
+        if (runFriends) nextFriendCheckAt = Date.now() + Math.max(randomCheckIntervalMs(auto, 'friends'), 60_000);
+        retryAt = Math.min(nextCheckAt, nextFriendCheckAt || Infinity);
         log('牧场', `日常牧场巡查失败：${error.message}`, { module: 'ranch', event: 'ranch_automation', result: 'error' });
     }
 }
 
 /** 让路/退避时把下一次巡查时间往后推，避免前端一直显示「巡查中」且调度器空转。 */
 function deferPatrol(ms: number): void {
-    nextCheckAt = Math.max(nextCheckAt, Date.now() + Math.max(1000, Number(ms) || 0));
+    const until = Date.now() + Math.max(1000, Number(ms) || 0);
+    nextCheckAt = Math.max(nextCheckAt, until);
+    nextFriendCheckAt = Math.max(nextFriendCheckAt, until);
 }
 
 module.exports = {
-    run, getRoutineState, selectAnimal, requestMarketCheck, noteMarketVisit, noteBookReward, noteRanchFacilities,
+    run, getRoutineState, selectAnimal, requestMarketCheck, noteMarketVisit, noteBookReward, noteRanchFacilities, canBucketId,
     deferPatrol,
     resetSchedule: () => {
         requestMarketCheck();
         nextCheckAt = 0;
+        nextFriendCheckAt = 0;
         lastMarketRotation = null;
         lastMarketBalances.clear();
         friendRetryAt.clear();
+        canBucketFullAt.clear();
         shedCheckPending = true;
         shedNotifyRevision++;
         retryAt = 0;

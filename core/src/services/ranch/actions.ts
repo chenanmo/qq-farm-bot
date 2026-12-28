@@ -669,7 +669,10 @@ async function operate(action: string, input: any = {}, feedStage?: RanchFeedSta
                     .some(animal => animal.mutation?.mutation_type > 0) };
         });
 
-        if (result.harvestedGiant) require('../../utils/network').networkEvents.emit('ranchBookReward', 'giant', true);
+        if (result.harvestedGiant) {
+            require('./book').invalidateBookTargetCache();
+            require('../../utils/network').networkEvents.emit('ranchBookReward', 'giant', true);
+        }
         if (!direct || action !== 'feed' || input.produceAfterFeed !== true || result.status !== 'confirmed') return result;
         if (!after) throw error('RANCH_STATE_CHANGED', '喂养已完成，未能读取栏舍状态，未发起生产');
         const fedTargets = new Set(plan.payload.targets.map((target: any) => `${target.ranch_inst_id}:${target.animal_inst_id}`));

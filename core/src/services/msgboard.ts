@@ -174,6 +174,7 @@ function normalizeResult(method: string, raw: any): any {
     if (method === 'PostReply') return { reply: normalizeReply(raw.reply) };
     if (method === 'LikeEntry') return { likeCount: number(raw.like_count), isLiked: raw.is_liked === true };
     if (method === 'DeleteEntry') return {};
+    if (method === 'SetMsgBoardProfile') return { profile: normalizeProfile(raw.profile) };
     return null;
 }
 
@@ -246,6 +247,11 @@ async function operateMsgBoard(action: string, input: any = {}): Promise<any> {
             if (!entryId) throw new Error('缺少留言条目编号');
             method = 'DeleteEntry';
             payload = { entry_id: entryId };
+        } else if (act === 'setProfile' || act === 'setWelcome') {
+            const content = normalizeContent(input?.content ?? input?.welcomeMessage);
+            method = 'SetMsgBoardProfile';
+            payload = { owner_gid: self, welcome_message: content };
+            snapshotOwner = self;
         } else if (act === 'pin') {
             const entryId = text(input?.entryId).trim();
             if (!entryId) throw new Error('缺少留言条目编号');

@@ -2565,6 +2565,15 @@
     "sort": 20043
   },
   {
+    "id": 4001701,
+    "type": "普通果实",
+    "hide": 0,
+    "illustrated_type": "普通图鉴",
+    "param": 40017,
+    "show_guarantee": null,
+    "sort": 20044
+  },
+  {
     "id": 41435001,
     "type": "普通果实",
     "hide": 0,
@@ -2698,15 +2707,6 @@
     "param": 1042990,
     "show_guarantee": null,
     "sort": 20043
-  },
-  {
-    "id": 4001701,
-    "type": "普通果实",
-    "hide": 0,
-    "illustrated_type": "普通图鉴",
-    "param": 40017,
-    "show_guarantee": null,
-    "sort": 20044
   },
   {
     "id": 1041435001,

@@ -17,8 +17,10 @@ const { performDailyMonthCardGift, getMonthCardDailyState } = require('../servic
 const { performDailyVipGift, getVipDailyState } = require('../services/qqvip');
 const { runExclusiveAutomationTask } = require('../services/automation-lock');
 const ranchAutomation = require('../services/ranch/automation');
+const restaurantAutomation = require('../services/restaurant/automation');
 const { isRanchMarketEnabled, RANCH_MARKET_SWITCH_BY_CURRENCY } = require('../config/ranch-automation');
 const { createScheduler, getSchedulerRegistrySnapshot } = require('../services/scheduler');
+const { getDailyStaggerUntilMs, getDailyStaggerOffsetMs, formatStaggerDuration } = require('../services/daily-stagger');
 const { isRareShopAutomationEnabled } = require('../services/rare-shop-auto');
 const { startTravelTimer } = require('../services/travel-auto');
 const { checkDailyShareStatus, getShareDailyState } = require('../services/share');
@@ -160,13 +162,50 @@ let initialFarmCheckDone = false;
 let initialFriendCheckDone = false;
 let ranchDeferredUntil = 0;
 let dogFoodTickQueued = false;
+let lastDailyStaggerNoticeDate = '';
+
+/**
+ * 每日零点错峰：按账号固定延迟当天自动任务，避免全部账号在 00:00 同时恢复
+ * 好友/牧场互动和每日礼包领取，把单条长连接打出几分钟的请求峰值。
+ */
+function dailyStaggerUntilMs(nowMs: number = Date.now()): number {
+    return getDailyStaggerUntilMs(process.env.FARM_ACCOUNT_ID || '', nowMs);
+}
+
+function isDailyStaggerActive(nowMs: number = Date.now()): boolean {
+    return dailyStaggerUntilMs(nowMs) > nowMs;
+}
+
+function logDailyStaggerOnce(reason: string, nowMs: number = Date.now()): void {
+    const today = getSystemDateKey(nowMs);
+    if (lastDailyStaggerNoticeDate === today) return;
+    lastDailyStaggerNoticeDate = today;
+    const offsetMs = getDailyStaggerOffsetMs(process.env.FARM_ACCOUNT_ID || '');
+    if (offsetMs <= 0) return;
+    log('系统', `每日错峰：本账号新一天任务延后 ${formatStaggerDuration(offsetMs)} 执行，当前先跳过${reason}`, {
+        module: 'system',
+        event: '每日任务错峰',
+        result: 'defer',
+        delayMs: offsetMs,
+    });
+}
 
 function ranchNextRunAt(): number {
     // 首轮农场和好友巡查先完成；长好友轮次的访问间隔也不插入场景切换。
     if (!unifiedSchedulerRunning || ranchRoutineQueued || activeRanchRun || farmTaskRunning || friendTaskRunning
         || !initialFarmCheckDone || !initialFriendCheckDone) return Infinity;
     const state = ranchAutomation.getRoutineState();
-    return Math.max(state.nextCheckAt, ranchDeferredUntil);
+    const now = Date.now();
+    const staggerUntil = dailyStaggerUntilMs(now);
+    if (staggerUntil > now && state.nextCheckAt <= now) logDailyStaggerOnce('牧场巡查', now);
+    return Math.max(state.nextCheckAt, ranchDeferredUntil, staggerUntil);
+}
+
+function restaurantNextRunAt(): number {
+    if (!unifiedSchedulerRunning || !initialFarmCheckDone || !initialFriendCheckDone || !loginReady) return Infinity;
+    const state = restaurantAutomation.getRoutineState();
+    if (state.doneToday) return Infinity;
+    return Math.max(state.nextCheckAt, dailyStaggerUntilMs(Date.now()));
 }
 
 function wakeRanchMarketExchange({ id }: { id: 7002 | 1008 }): void {
@@ -191,7 +230,7 @@ function onRanchFacilitiesChanged(facilities: any[]): void {
     if (ranchAutomation.noteRanchFacilities(facilities)) scheduleUnifiedNextTick();
 }
 
-function runRanchRoutine(detached = false, options: { force?: boolean; preserveSchedule?: boolean } = {}): Promise<void> {
+function runRanchRoutine(detached = false, options: { force?: boolean; preserveSchedule?: boolean; scope?: 'own' | 'friends' } = {}): Promise<void> {
     if (!loginReady || (!options.force && Date.now() < ranchNextRunAt())) return Promise.resolve();
     const generation = runtimeGeneration;
     ranchRoutineQueued = true;
@@ -246,6 +285,7 @@ function runRanchRoutine(detached = false, options: { force?: boolean; preserveS
                 && token === ranchRunToken && isGatewayHealthyForBusiness(getGatewayLoad()),
             force: !!options.force,
             preserveSchedule: !!options.preserveSchedule,
+            scope: options.scope,
         }));
         activeRanchRun = runPromise;
         activeRanchStartedAt = Date.now();
@@ -291,16 +331,17 @@ function runRanchRoutine(detached = false, options: { force?: boolean; preserveS
         scheduleUnifiedNextTick();
     });
 }
-function runManualRanchPatrol(): any {
+function runManualRanchPatrol(scope?: string): any {
     if (!loginReady) throw new Error('账号未连接');
     if (ranchRoutineQueued || activeRanchRun) return { started: false, reason: 'running' };
-    // 面板手动巡查：复用同一套牧场巡查逻辑，强制执行一次，并恢复原定时器时间。
-    void runRanchRoutine(true, { force: true, preserveSchedule: true }).catch((error: any) => {
+    const target: 'own' | 'friends' = scope === 'friends' ? 'friends' : 'own';
+    // 面板手动巡查：自家/好友各自独立触发，强制执行一次，并恢复原定时器时间。
+    void runRanchRoutine(true, { force: true, preserveSchedule: true, scope: target }).catch((error: any) => {
         logWarn('牧场', `手动牧场巡查失败：${error?.message || error}`, {
             module: 'ranch', event: 'ranch_automation', result: 'error',
         });
     });
-    return { started: true };
+    return { started: true, scope: target };
 }
 
 const workerScheduler = createScheduler('worker');
@@ -342,6 +383,11 @@ function startDailyRoutineTimer(runImmediately: boolean = true): void {
                     if (loginReady) await checkAndClaimEmails();
                 }).catch(() => null);
             }
+            return;
+        }
+        const now = Date.now();
+        if (isDailyStaggerActive(now)) {
+            logDailyStaggerOnce('每日礼包与日常任务', now);
             return;
         }
         lastDailyRunDate = today;
@@ -408,6 +454,7 @@ function resetUnifiedSchedule(): void {
     if (!Number.isFinite(nextFriendRunAt)) initialFriendCheckDone = true;
     businessBackoffMs.farm = 0;
     businessBackoffMs.friend = 0;
+    restaurantAutomation.resetSchedule();
 }
 
 const BUSINESS_TICK_LABEL: Record<string, string> = { farm: '农场定时任务', friend: '好友定时任务', ranch: '牧场定时任务' };
@@ -472,13 +519,19 @@ async function runFarmTick(auto: any): Promise<void> {
         CONFIG.farmCheckIntervalMin || CONFIG.farmCheckInterval || 2000,
         CONFIG.farmCheckIntervalMax || CONFIG.farmCheckInterval || 2000
     );
+    const now = Date.now();
+    const deferredDaily = isDailyStaggerActive(now);
+    if (deferredDaily) logDailyStaggerOnce('每日任务领取', now);
     try {
         // 自己农场的定时任务统一挂在 farm 班次：优先级高于好友任务，低于用户前台操作。
         await runWithRequestClass('farm', async () => {
             if (auto.farm) await checkFarm();
-            if (auto.task) await checkAndClaimTasks();
-            if (auto.email !== false) await openCharitySettlementGiftPacksSilently();
-            if (auto.fertilizer_gift) await openFertilizerGiftPacksSilently();
+            // 零点错峰期间只保留正常的农场巡查，把新一天的领奖/任务请求让给错峰时段。
+            if (!deferredDaily) {
+                if (auto.task) await checkAndClaimTasks();
+                if (auto.email !== false) await openCharitySettlementGiftPacksSilently();
+                if (auto.fertilizer_gift) await openFertilizerGiftPacksSilently();
+            }
         });
     } catch {
         // ignore
@@ -506,6 +559,16 @@ async function runFriendTick(auto: any): Promise<void> {
         nextStealRunAt = Number.POSITIVE_INFINITY;
         nextFriendRunAt = Number.POSITIVE_INFINITY;
         initialFriendCheckDone = true;
+        return;
+    }
+
+    // 零点后按账号错峰启动好友巡查，避免所有账号同时恢复满额帮助/捣乱把网关打满。
+    const now = Date.now();
+    const staggerUntil = dailyStaggerUntilMs(now);
+    if (staggerUntil > now) {
+        nextFriendRunAt = Math.max(nextFriendRunAt, staggerUntil);
+        initialFriendCheckDone = true;
+        logDailyStaggerOnce('好友巡查', now);
         return;
     }
 
@@ -554,7 +617,7 @@ async function runUnifiedTick(): Promise<void> {
     const now = Date.now();
     const dueFarm = now >= nextFarmRunAt;
     const dueFriend = now >= Math.min(nextHelpRunAt || nextFriendRunAt, nextStealRunAt || nextFriendRunAt);
-    if (!dueFarm && !dueFriend && now < ranchNextRunAt()) return;
+    if (!dueFarm && !dueFriend && now < ranchNextRunAt() && now < restaurantNextRunAt()) return;
 
     const auto = getAutomation();
     // 好友按单次访问持锁，等待间隔不阻塞后续农场巡查。
@@ -562,6 +625,9 @@ async function runUnifiedTick(): Promise<void> {
     if (!unifiedSchedulerRunning || !loginReady || generation !== runtimeGeneration) return;
     if (dueFriend && !friendTaskRunning) void runFriendTick(auto);
     void runRanchRoutine(true).catch((error: any) => logWarn('牧场', `牧场例程失败：${error.message}`));
+    if (loginReady && now >= restaurantNextRunAt()) {
+        void restaurantAutomation.run().catch((error: any) => logWarn('餐厅', `餐厅自动化失败：${error?.message || error}`, { module: 'restaurant', event: 'restaurant_auto', result: 'error' }));
+    }
 }
 
 function scheduleUnifiedNextTick(): void {
@@ -577,6 +643,7 @@ function scheduleUnifiedNextTick(): void {
         friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextHelpRunAt) || (now + 1000)),
         friendTaskRunning ? Number.POSITIVE_INFINITY : (Number(nextStealRunAt) || (now + 1000)),
         ranchNextRunAt(),
+        restaurantNextRunAt(),
     );
     if (!Number.isFinite(nextAt)) return;
     const delayMs = Math.max(1000, nextAt - now); // 最低 1 秒
@@ -1338,6 +1405,7 @@ const READ_ONLY_PANEL_METHODS: ReadonlySet<string> = new Set([
     'getPetProtectLogs',
     'getDailyGiftOverview',
     'getRanchState',
+    'getRestaurantState',
     'getRanchActivityDirectorySnapshot',
     'getActivityDirectorySnapshot',
     'getActivityCenterSnapshot',
@@ -1404,6 +1472,12 @@ async function handleApiCall(msg: any): Promise<void> {
                     // 打包版的 fork 使用 JSON IPC，会把缺省的好友 GID 编码成 null。
                     result = await require('../services/ranch').getRanchState(args[0], args[1], args[2] ?? undefined);
                     break;
+                case 'getRestaurantState':
+                    result = await require('../services/restaurant').getRestaurantState(args[0] || 'overview');
+                    break;
+                case 'operateRestaurant':
+                    result = await require('../services/restaurant').operateRestaurant(args[0], args[1] || {});
+                    break;
                 case 'clearRanchIllustratedNew':
                     result = await require('../services/ranch/book').clearGiantBookNew();
                     break;
@@ -1451,7 +1525,7 @@ async function handleApiCall(msg: any): Promise<void> {
                     result = await require('../services/friend').runManualFriendPetSync();
                     break;
                 case 'runManualRanchPatrol':
-                    result = runManualRanchPatrol();
+                    result = runManualRanchPatrol(args[0]);
                     break;
                 case 'runManualFriendCheck': {
                     if (!loginReady || !getAutomation()?.friend) {

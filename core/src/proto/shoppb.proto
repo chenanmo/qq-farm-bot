@@ -25,6 +25,7 @@ message ShopProfile {
     repeated int32 global_scene_ids = 4;
     bool is_rotation_shop = 5;
     bytes rotation_state = 6;
+    bytes field_7 = 7;  // 1.19.0.8 实测新增
 }
 
 // ============ 商品信息 ============

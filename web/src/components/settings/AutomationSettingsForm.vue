@@ -161,6 +161,7 @@ const ranchStrategies = [
   { label: '按已解锁等级', value: 'level' },
   { label: '指定动物', value: 'preferred' },
   { label: '优先背包幼崽', value: 'bag_priority' },
+  { label: '图鉴优先（刷巨无霸）', value: 'book_priority' },
 ]
 const ranchFeedStages = [
   { label: '可喂养时就用', value: 'any' },
@@ -227,6 +228,12 @@ const ranchFeedStages = [
               <div v-for="[key, label] in ranchFriendSwitches" :key="key" class="automation-setting-item">
                 <BaseSwitch v-model="settings.automation[key]" :label="label" />
               </div>
+            </div>
+            <div class="automation-setting-item mt-2">
+              <BaseInput v-model.number="settings.automation.ranch_friend_check_min_seconds" class="w-full" label="好友巡查随机间隔最小（秒）" type="number" min="1" max="86400" step="1" />
+            </div>
+            <div class="automation-setting-item mt-2">
+              <BaseInput v-model.number="settings.automation.ranch_friend_check_max_seconds" class="w-full" label="好友巡查随机间隔最大（秒）" type="number" min="1" max="86400" step="1" />
             </div>
           </div>
           <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -801,6 +808,61 @@ const ranchFeedStages = [
           <p v-else class="mt-3 text-xs text-gray-500 dark:text-gray-400">
             关闭后仍可在「商城 → 稀有」手动购买；看广告刷新仍需在手机端完成。
           </p>
+        </section>
+        <section class="farm-card rounded-2xl p-4">
+          <div class="mb-4 flex items-start gap-3">
+            <div class="h-9 w-9 flex shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-900/25 dark:text-amber-400">
+              <span class="i-carbon-restaurant text-xl" />
+            </div>
+            <div>
+              <h4 class="text-base text-gray-900 font-bold dark:text-gray-100">
+                餐厅自动化
+              </h4>
+              <p class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
+                自家与好友餐厅各自独立随机间隔运行
+              </p>
+            </div>
+          </div>
+          <div class="automation-setting-item">
+            <BaseSwitch v-model="settings.automation.restaurant_auto_own" class="automation-setting-item" label="自身自动化" />
+          </div>
+          <div v-if="settings.automation.restaurant_auto_own" class="mt-3 rounded-lg bg-amber-50 p-3 dark:bg-amber-900/20">
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.restaurant_restock" class="automation-setting-item" label="自动补货" />
+              </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.restaurant_research" class="automation-setting-item" label="自动学习新菜/配菜" />
+              </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.restaurant_replace" class="automation-setting-item" label="自动上架最新主食与配菜" />
+              </div>
+            </div>
+            <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <BaseInput v-model.number="settings.automation.restaurant_check_min_seconds" class="w-full" label="自身巡查最小间隔（秒）" type="number" min="1" max="86400" step="1" />
+              <BaseInput v-model.number="settings.automation.restaurant_check_max_seconds" class="w-full" label="自身巡查最大间隔（秒）" type="number" min="1" max="86400" step="1" />
+            </div>
+          </div>
+          <div class="automation-setting-item mt-3">
+            <BaseSwitch v-model="settings.automation.restaurant_auto_friend" class="automation-setting-item" label="好友自动化" />
+          </div>
+          <div v-if="settings.automation.restaurant_auto_friend" class="mt-3 rounded-lg bg-amber-50 p-3 dark:bg-amber-900/20">
+            <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.restaurant_friend_mooch" class="automation-setting-item" label="一键偷吃" />
+              </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.restaurant_friend_clean" class="automation-setting-item" label="一键打扫" />
+              </div>
+              <div class="automation-setting-item">
+                <BaseSwitch v-model="settings.automation.restaurant_study" class="automation-setting-item" label="自动偷师（等级优先，轮换好友）" />
+              </div>
+            </div>
+            <div class="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <BaseInput v-model.number="settings.automation.restaurant_friend_check_min_seconds" class="w-full" label="好友巡查最小间隔（秒）" type="number" min="1" max="86400" step="1" />
+              <BaseInput v-model.number="settings.automation.restaurant_friend_check_max_seconds" class="w-full" label="好友巡查最大间隔（秒）" type="number" min="1" max="86400" step="1" />
+            </div>
+          </div>
         </section>
       </div>
     </div>

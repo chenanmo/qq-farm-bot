@@ -1,0 +1,37 @@
+[
+  {
+    "key": "DEFAULT_MESSAGE_LOAD_COUNT",
+    "desc": "默认加载留言数量 - 页面初始化时加载的留言条数",
+    "int_val": 10
+  },
+  {
+    "key": " SINGLE_MESSAGE_LOAD_COUNT",
+    "desc": "单次加载留言数量 - 点击\"加载更多\"时每次加载的留言条数 ",
+    "int_val": 5
+  },
+  {
+    "key": " MAX_MESSAGE_COUNT",
+    "desc": "留言数字上限 - 单条留言允许的最大留言数量",
+    "int_val": 50
+  },
+  {
+    "key": "MAX_REPLY_COUNT",
+    "desc": " 回复数字上限 - 单条留言下允许的最大回复数量",
+    "int_val": 50
+  },
+  {
+    "key": "DEFAULT_NOTIFICATION_COUNT ",
+    "desc": "默认通知数量 - 页面初始化时加载的通知条数 ",
+    "int_val": 10
+  },
+  {
+    "key": "SINGLE_NOTIFICATION_LOAD_COUNT",
+    "desc": "单次加载数量 - 通知列表点击\"加载更多\"时每次加载的条数 ",
+    "int_val": 5
+  },
+  {
+    "key": "DEFAULT_REPLY_LOAD_COUNT",
+    "desc": "默认留言回复加载条数",
+    "int_val": 1
+  }
+]

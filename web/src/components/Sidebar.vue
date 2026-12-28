@@ -11,7 +11,7 @@ import RemarkModal from '@/components/RemarkModal.vue'
 import BrandMark from '@/components/ui/BrandMark.vue'
 import { useCopyFeedback } from '@/composables/useCopyFeedback'
 import { useUnsavedEditGuard } from '@/composables/useUnsavedEditGuard'
-import { getSpaceMenu } from '@/router/menu'
+import { getSpaceMenu, spaceOfMeta } from '@/router/menu'
 import { getPlatformClass, getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useAppStore } from '@/stores/app'
 import { useAppUpdateStore } from '@/stores/app-update'
@@ -302,8 +302,10 @@ const connectionStatus = computed(() => {
   }
 })
 
+const currentSpace = computed(() => spaceOfMeta(route.meta))
+const spaceLabel = computed(() => currentSpace.value === 'ranch' ? '牧场' : currentSpace.value === 'restaurant' ? '餐厅' : '农场')
 const navItems = computed(() => {
-  return getSpaceMenu(route.meta.gameSpace === 'ranch')
+  return getSpaceMenu(currentSpace.value)
     .map(item => ({
       path: item.path ? `/${item.path}` : '/',
       label: item.label,
@@ -365,11 +367,11 @@ async function copyToken() {
           <div class="sidebar-brand__identity min-w-0 flex items-center gap-2.5">
             <BrandMark class="brand-mark" :size="28" />
             <span v-show="!isSidebarCollapsed" class="min-w-0 truncate text-sm font-display font-semibold">
-              QQ{{ route.meta.gameSpace === 'ranch' ? '牧场' : '农场' }}智能助手
+              QQ{{ spaceLabel }}智能助手
             </span>
           </div>
         </template>
-        QQ{{ route.meta.gameSpace === 'ranch' ? '牧场' : '农场' }}智能助手
+        QQ{{ spaceLabel }}智能助手
       </NTooltip>
       <!-- Mobile Close Button -->
       <NButton

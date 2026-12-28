@@ -48,6 +48,7 @@ message CardBookCard {
     int64 field_5 = 5;   // 1
     int64 field_6 = 6;   // 90003，疑似关联狗 id
     int64 field_8 = 8;   // 90031，疑似关联狗 id
+    bytes field_7 = 7;   // 1.19.0.8 实测新增（utf8 文本，疑似卡名）
 }
 
 // 每日赠送 / 索要次数。抓包 {1:3, 2:1} 与界面「今日还可赠送 3 · 索要 1」一致。
