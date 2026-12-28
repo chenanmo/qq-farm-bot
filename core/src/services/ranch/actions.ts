@@ -22,6 +22,7 @@ const LABELS: Record<string, string> = {
     claimIllustrated: '领取牧场图鉴奖励',
     research: '培育闪耀幼崽',
     placeDecor: '放置闪耀动物装扮',
+    recallDecor: '收回闪耀动物装扮',
     claimDecorReward: '领取闪耀礼包',
     claimDailyShare: '领取每日首次分享礼包',
     buyCan: '购买牧场罐头', buyMall: '购买牧场商城商品', setItemLock: '设置物品锁定',
@@ -343,6 +344,12 @@ async function planAction(action: string, input: any, raw: any, produceTargets?:
         plan.payload = prepared.payload;
         plan.label = prepared.label;
         plan.marker = prepared.marker;
+    } else if (action === 'recallDecor') {
+        const prepared = await require('./decor').prepareRecallDecor(raw, input.slot);
+        plan.route = 'recallDecor';
+        plan.payload = prepared.payload;
+        plan.label = prepared.label;
+        plan.marker = prepared.marker;
     } else if (action === 'claimDecorReward') {
         const prepared = await require('./decor').prepareClaimDecorReward(raw, input.slot);
         plan.route = 'claimDecorReward';
@@ -475,6 +482,10 @@ async function operate(action: string, input: any = {}, feedStage?: RanchFeedSta
             } else if (action === 'placeDecor') {
                 reply = await rpc(plan.route, plan.payload, true);
                 require('./decor').verifyPlaceDecorReply(reply, plan.marker);
+                completed = 1;
+            } else if (action === 'recallDecor') {
+                reply = await rpc(plan.route, plan.payload, true);
+                require('./decor').verifyRecallDecorReply(reply, plan.marker);
                 completed = 1;
             } else if (action === 'claimDecorReward') {
                 reply = await rpc(plan.route, plan.payload, true);

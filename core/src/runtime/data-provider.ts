@@ -139,7 +139,7 @@ function createDataProvider(options: DataProviderOptions) {
         clearFriendPetCache: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearFriendPetCache'),
         getFriendsCache: (accountRef: string, withStatus = false) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriendsCache', withStatus),
         clearFriendsCache: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearFriendsCache'),
-        getInteractRecords: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getInteractRecords'),
+        getInteractRecords: (accountRef: string, sceneId?: number) => callWorkerApi(resolveAccountRefId(accountRef), 'getInteractRecords', sceneId),
         getFriendLands: (accountRef: string, gid: number) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriendLands', gid, true),
         getFriendInteractionItems: (accountRef: string) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'getFriendInteractionItems', true)

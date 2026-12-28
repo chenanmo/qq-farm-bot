@@ -109,6 +109,16 @@ message PlaceDecorReply {
     repeated DecorPanel panels = 2;
 }
 
+// 1.19.0.8 抓包：收回闪耀动物请求 {slot_index}，回包 1=被收回条目、3=更新后的装扮面板。
+message RecallDecorRequest {
+    int32 slot_index = 1;
+}
+
+message RecallDecorReply {
+    DecorEntry entry = 1;
+    DecorPanel panel = 3;
+}
+
 message ClaimDecorRewardsRequest {
     repeated int32 slot_index = 1 [packed = true];
 }

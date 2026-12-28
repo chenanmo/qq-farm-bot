@@ -1573,7 +1573,7 @@ async function handleApiCall(msg: any): Promise<void> {
                     result = { ok: true };
                     break;
                 case 'getInteractRecords':
-                    result = await getInteractRecords();
+                    result = await getInteractRecords('normal', args[0]);
                     break;
                 case 'getFriendLands':
                     result = await getFriendLandsDetail(args[0], args[1] === true);
