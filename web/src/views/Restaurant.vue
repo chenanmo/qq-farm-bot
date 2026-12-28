@@ -7,6 +7,10 @@ import { useRoute, useRouter } from 'vue-router'
 import PageTabs from '@/components/PageTabs.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import RunLogCard from '@/components/RunLogCard.vue'
+import BaseButton from '@/components/ui/BaseButton.vue'
+import BaseInput from '@/components/ui/BaseInput.vue'
+import BaseSwitch from '@/components/ui/BaseSwitch.vue'
+import { useSettingStore } from '@/stores/setting'
 import catalogData from '@/data/restaurantCatalog.json'
 import { getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useRestaurantStore, type RestaurantSection } from '@/stores/restaurant'
@@ -50,6 +54,54 @@ const accountStore = useAccountStore()
 const { currentAccountId, currentAccount } = storeToRefs(accountStore)
 const { status, currentAccountConnected: isOnline } = storeToRefs(useStatusStore())
 const failedAvatar = ref('')
+// 餐厅自动化：设置存在账号 automation 的 restaurant_* 键，入口放在餐厅概览页。
+const settingStore = useSettingStore()
+const { settings: accountSettings, loadedAccountId: settingsLoadedAccountId } = storeToRefs(settingStore)
+const restaurantAuto = ref<Record<string, any>>({})
+const restaurantAutoSaving = ref(false)
+const restaurantAutoReady = computed(() => !!currentAccountId.value && settingsLoadedAccountId.value === currentAccountId.value)
+function syncRestaurantAuto() {
+  const automation: Record<string, any> = accountSettings.value?.automation || {}
+  restaurantAuto.value = Object.fromEntries(Object.entries(automation).filter(([key]) => key.startsWith('restaurant_')))
+}
+async function loadRestaurantAuto() {
+  const accountId = currentAccountId.value
+  if (!accountId)
+    return
+  try {
+    const loaded = await settingStore.fetchSettings(accountId)
+    if (accountId === currentAccountId.value && loaded)
+      syncRestaurantAuto()
+  }
+  catch { /* 读取失败时保留空表单，可在页面重试 */ }
+}
+async function saveRestaurantAuto() {
+  const accountId = currentAccountId.value
+  if (!accountId || restaurantAutoSaving.value || !restaurantAutoReady.value)
+    return
+  restaurantAutoSaving.value = true
+  try {
+    const result = await settingStore.saveSettings(accountId, { automation: { ...restaurantAuto.value } })
+    if (!result.ok)
+      throw new Error(result.error || '保存失败')
+    toast.success('餐厅自动化已保存')
+  }
+  catch (cause: any) {
+    toast.error(cause?.message || '餐厅自动化保存失败')
+  }
+  finally {
+    restaurantAutoSaving.value = false
+  }
+}
+watch(currentAccountId, (accountId) => {
+  restaurantAuto.value = {}
+  if (accountId)
+    void loadRestaurantAuto()
+}, { immediate: true })
+watch(accountSettings, () => {
+  if (restaurantAutoReady.value && !restaurantAutoSaving.value)
+    syncRestaurantAuto()
+})
 
 const section = computed<RestaurantSection>(() => {
   const raw = route.meta.restaurantSection as RestaurantSection | undefined
@@ -1277,6 +1329,42 @@ function hasBuildItem(category: string) {
                     >{{ recipe.cardState.label }}</button>
                   </template>
                   <button type="button" class="recipe-card__detail-link" @click="detailDish = recipe">详情</button>
+                </div>
+              </div>
+            </div>
+          </section>
+          <!-- 餐厅自动化 -->
+          <section class="ov-card">
+            <div class="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h3 class="text-base font-bold">餐厅自动化</h3>
+                <p class="text-xs text-gray-500 dark:text-gray-400">自家与好友餐厅各自独立随机间隔运行；受安静时段影响，打开后需保存生效</p>
+              </div>
+              <BaseButton variant="primary" size="sm" :loading="restaurantAutoSaving" :disabled="!restaurantAutoReady" @click="saveRestaurantAuto">保存</BaseButton>
+            </div>
+            <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+              <div class="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <BaseSwitch v-model="restaurantAuto.restaurant_auto_own" label="自身自动化" />
+                <div v-if="restaurantAuto.restaurant_auto_own" class="mt-2 space-y-2">
+                  <BaseSwitch v-model="restaurantAuto.restaurant_restock" label="自动补货" />
+                  <BaseSwitch v-model="restaurantAuto.restaurant_research" label="自动学习新菜/配菜" />
+                  <BaseSwitch v-model="restaurantAuto.restaurant_replace" label="自动上架最新主食与配菜" />
+                  <div class="grid grid-cols-2 gap-2">
+                    <BaseInput v-model.number="restaurantAuto.restaurant_check_min_seconds" label="最小间隔（秒）" type="number" min="1" max="86400" step="1" />
+                    <BaseInput v-model.number="restaurantAuto.restaurant_check_max_seconds" label="最大间隔（秒）" type="number" min="1" max="86400" step="1" />
+                  </div>
+                </div>
+              </div>
+              <div class="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <BaseSwitch v-model="restaurantAuto.restaurant_auto_friend" label="好友自动化" />
+                <div v-if="restaurantAuto.restaurant_auto_friend" class="mt-2 space-y-2">
+                  <BaseSwitch v-model="restaurantAuto.restaurant_friend_mooch" label="一键偷吃" />
+                  <BaseSwitch v-model="restaurantAuto.restaurant_friend_clean" label="一键打扫" />
+                  <BaseSwitch v-model="restaurantAuto.restaurant_study" label="自动偷师（等级优先，轮换好友）" />
+                  <div class="grid grid-cols-2 gap-2">
+                    <BaseInput v-model.number="restaurantAuto.restaurant_friend_check_min_seconds" label="最小间隔（秒）" type="number" min="1" max="86400" step="1" />
+                    <BaseInput v-model.number="restaurantAuto.restaurant_friend_check_max_seconds" label="最大间隔（秒）" type="number" min="1" max="86400" step="1" />
+                  </div>
                 </div>
               </div>
             </div>
