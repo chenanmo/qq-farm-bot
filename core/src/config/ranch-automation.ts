@@ -37,7 +37,10 @@ export const RANCH_AUTOMATION_DEFAULTS = {
     ranch_check_minutes: 5,
     ranch_check_min_seconds: 240,
     ranch_check_max_seconds: 360,
-    ranch_strategy: 'level' as 'level' | 'preferred' | 'bag_priority',
+    // 好友牧场循环独立计时，和自家牧场巡查分开设置。
+    ranch_friend_check_min_seconds: 180,
+    ranch_friend_check_max_seconds: 300,
+    ranch_strategy: 'level' as 'level' | 'preferred' | 'bag_priority' | 'book_priority',
     ranch_bag_fallback: 'level' as 'level' | 'preferred',
     ranch_coop_animal: 0,
     ranch_shed_animal: 0,
@@ -57,7 +60,7 @@ export function normalizeRanchSetting(key: string, value: unknown): boolean | nu
         return value;
     }
     if (key === 'ranch_strategy' || key === 'ranch_bag_fallback') {
-        const allowed = key === 'ranch_strategy' ? ['level', 'preferred', 'bag_priority'] : ['level', 'preferred'];
+        const allowed = key === 'ranch_strategy' ? ['level', 'preferred', 'bag_priority', 'book_priority'] : ['level', 'preferred'];
         if (!allowed.includes(String(value))) throw Object.assign(new Error('请选择有效的养殖策略'), { code: 'INVALID_CONFIG' });
         return String(value);
     }
@@ -82,7 +85,8 @@ export function normalizeRanchSetting(key: string, value: unknown): boolean | nu
         }
         return number;
     }
-    if (key === 'ranch_check_min_seconds' || key === 'ranch_check_max_seconds') {
+    if (key === 'ranch_check_min_seconds' || key === 'ranch_check_max_seconds'
+        || key === 'ranch_friend_check_min_seconds' || key === 'ranch_friend_check_max_seconds') {
         const number = Number(value);
         if (!Number.isInteger(number) || number < 1 || number > 86400) {
             throw Object.assign(new Error('牧场巡查随机间隔必须是 1–86400 秒的整数'), { code: 'INVALID_CONFIG' });

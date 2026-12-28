@@ -32,11 +32,13 @@ message CategoryDetail {
     int32 current_score = 6;
     int64 collection_like_count = 7;
     int64 pedestal_like_count = 8;
+    int64 field_9 = 9;  // 1.19.0.8 实测 = 1798208234（疑似时间戳）
 }
 message DisplayInfo {
     int32 category = 1;
     int64 item_id = 2;
     int64 pedestal_id = 3;
+    int64 field_4 = 4;  // 1.19.0.8 实测 = 1
 }
 message DisplaySlot {
     int32 slot_type = 1;

@@ -36,6 +36,20 @@ export interface AutomationConfig {
   ranch_check_minutes?: number
   ranch_check_min_seconds?: number
   ranch_check_max_seconds?: number
+  ranch_friend_check_min_seconds?: number
+  ranch_friend_check_max_seconds?: number
+  restaurant_auto_own?: boolean
+  restaurant_auto_friend?: boolean
+  restaurant_restock?: boolean
+  restaurant_research?: boolean
+  restaurant_replace?: boolean
+  restaurant_friend_mooch?: boolean
+  restaurant_friend_clean?: boolean
+  restaurant_study?: boolean
+  restaurant_check_min_seconds?: number
+  restaurant_check_max_seconds?: number
+  restaurant_friend_check_min_seconds?: number
+  restaurant_friend_check_max_seconds?: number
   ranch_strategy?: string
   ranch_bag_fallback?: string
   ranch_coop_animal?: number

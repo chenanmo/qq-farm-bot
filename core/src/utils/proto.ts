@@ -25,6 +25,7 @@ async function loadProto(): Promise<void> {
         getResourcePath('proto', 'ranchpb.proto'),
         getResourcePath('proto', 'ranchlabpb.proto'),
         getResourcePath('proto', 'ranchdecorpb.proto'),
+        getResourcePath('proto', 'restaurantpb.proto'),
         getResourcePath('proto', 'plantpb.proto'),
         getResourcePath('proto', 'corepb.proto'),
         getResourcePath('proto', 'shoppb.proto'),
@@ -152,6 +153,12 @@ async function loadProto(): Promise<void> {
         const definitions = root.lookup(`gamepb.${namespace}`) as protobuf.Namespace;
         for (const definition of definitions.nestedArray) {
             if (definition instanceof protobufModule.Type) types[`Ranch${definition.name}`] = definition as protobuf.Type;
+        }
+    }
+    {
+        const definitions = root.lookup('gamepb.restaurantpb') as protobuf.Namespace;
+        for (const definition of definitions.nestedArray) {
+            if (definition instanceof protobufModule.Type) types[`Restaurant${definition.name}`] = definition as protobuf.Type;
         }
     }
 
@@ -282,6 +289,9 @@ async function loadProto(): Promise<void> {
     types.GetTodayClaimStatusReply = root.lookupType('gamepb.redpacketpb.GetTodayClaimStatusReply');
     types.ClaimRedPacketRequest = root.lookupType('gamepb.redpacketpb.ClaimRedPacketRequest');
     types.ClaimRedPacketReply = root.lookupType('gamepb.redpacketpb.ClaimRedPacketReply');
+    types.GetMallProfilesRequest = root.lookupType('gamepb.mallpb.GetMallProfilesRequest');
+    types.GetMallProfilesReply = root.lookupType('gamepb.mallpb.GetMallProfilesReply');
+    types.MallProfile = root.lookupType('gamepb.mallpb.MallProfile');
     types.GetMallListBySlotTypeRequest = root.lookupType('gamepb.mallpb.GetMallListBySlotTypeRequest');
     types.GetMallListBySlotTypeResponse = root.lookupType('gamepb.mallpb.GetMallListBySlotTypeResponse');
     types.MallGoods = root.lookupType('gamepb.mallpb.MallGoods');
@@ -429,6 +439,9 @@ async function loadProto(): Promise<void> {
         types[name] = root.lookupType(`gamepb.activitypb.${name}`);
     }
     types.CharityRedFlowerProgressRewardResult = root.lookupType('gamepb.activitypb.CharityRedFlowerProgressRewardResult');
+    for (const name of ['TaskInfo', 'TaskTierInfo', 'ActivityBodyTask', 'TaskClaimReq', 'TaskClaimRsp', 'TaskTierClaimReq', 'TaskTierClaimRsp', 'RestaurantActivityOperateRequest']) {
+        types[name] = root.lookupType(`gamepb.activitypb.${name}`);
+    }
     for (const name of [
         'ActivityData',
         'YshfState', 'YshfCatalog', 'YshfClaimSeedRequest', 'YshfShopQueryRequest',

@@ -146,6 +146,19 @@ message BasicInfo {
     int32 authorized_status = 13;
     bool disable_nudge = 14;
     BasicExtraInfo extra_info = 18;
+    // 1.19.0.8 登录回包实测新增字段（语义未确认，原样保留）：
+    // 15=1，16={1:2166}，19=1，20=58，21=3632346，22=240，23=5464150，24=16，25=1683473，26=100，27=90。
+    int64 field_15 = 15;
+    bytes field_16 = 16;
+    int64 field_19 = 19;
+    int64 field_20 = 20;
+    int64 field_21 = 21;
+    int64 field_22 = 22;
+    int64 field_23 = 23;
+    int64 field_24 = 24;
+    int64 field_25 = 25;
+    int64 field_26 = 26;
+    int64 field_27 = 27;
 }
 
 message ShareInfo {
@@ -176,6 +189,8 @@ message HeartbeatRequest {
     int64 gid = 1;
     string client_version = 2;
     int64 field_3 = 3;
+    // 2026-12-28 客户端 1.19.0.8 抓包实测新增，值恒为 1。
+    int64 field_4 = 4;
 }
 
 message HeartbeatReply {

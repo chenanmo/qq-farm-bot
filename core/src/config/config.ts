@@ -58,10 +58,11 @@ interface RuntimeConfig extends SystemConfig {
 
 // clientVersion 由 CONFIG.clientVersion 动态获取，不写死在预设中
 // 2026-12-25: 官方 QQ/微信小程序更新到 1.18.3.29_20261223（两端 12-24 抓包确认，miniapp 配置 version=1.18.3.29 / proto=20261223）。
+// 2026-12-28: 微信小程序更新到 1.19.0.8_20261228（12-29 凌晨抓包 Heartbeat/PlayerLogin 确认，proto=20261228）；QQ 端尚未见到对应抓包，保持旧值。
 const DEFAULT_CLIENT_VERSION = '1.18.3.29_20261223';
 const DEFAULT_CLIENT_VERSION_UPDATED_AT = 1798009200000;
-const DEFAULT_WX_CLIENT_VERSION = '1.18.3.29_20261223';
-const DEFAULT_WX_CLIENT_VERSION_UPDATED_AT = 1798009200000;
+const DEFAULT_WX_CLIENT_VERSION = '1.19.0.8_20261228';
+const DEFAULT_WX_CLIENT_VERSION_UPDATED_AT = 1798474740000;
 const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
 
 function resolveClientVersion(savedVersion: unknown, savedUpdatedAt: unknown, platform = 'qq'): { clientVersion: string; clientVersionUpdatedAt: number } {

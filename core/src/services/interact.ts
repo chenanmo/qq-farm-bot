@@ -1,5 +1,5 @@
 export {};
-const { getFruitName, getPlantByFruitId, getPlantById, getPlantName } = require('../config/gameConfig');
+const { getFruitName, getPlantByFruitId, getPlantById, getPlantName, getItemById } = require('../config/gameConfig');
 const { sendMsgAsync, GatewayError, getUserState } = require('../utils/network');
 const { types } = require('../utils/proto');
 const { logWarn, toNum, toTimeSec } = require('../utils/utils');
@@ -11,7 +11,12 @@ const RPC_CANDIDATES: Array<[string, string]> = [
     ['gamepb.interactpb.VisitorService', 'GetInteractRecords'],
 ];
 let preferredRpcCandidate: [string, string] | null = null;
-const interactRecordRequests: Partial<Record<'low' | 'normal', Promise<any[]>>> = {};
+const interactRecordRequests: Partial<Record<string, Promise<any[]>>> = {};
+// 1.19 动态场景动作：2=牧场、3=餐厅；1=农场沿用旧标签。
+const SCENE_ACTION_LABELS: Record<number, Record<number, string>> = {
+    2: { 3: '使坏', 9: '照顾', 11: '牧场互动', 13: '偷取产物' },
+    3: { 100: '餐厅互动', 102: '蹭饭', 103: '打扫' },
+};
 
 function currentGlobalSceneId(): number {
     try {
@@ -27,8 +32,8 @@ const ACTION_LABELS: Record<number, string> = {
     3: '捣乱',
 };
 
-function getActionLabel(actionType: number): string {
-    return ACTION_LABELS[actionType] || '互动';
+function getActionLabel(actionType: number, sceneId: number = 1): string {
+    return SCENE_ACTION_LABELS[sceneId]?.[actionType] || ACTION_LABELS[actionType] || '互动';
 }
 
 function buildActionDetail(record: any): string {
@@ -54,13 +59,13 @@ function buildActionDetail(record: any): string {
     return parts.join(' · ');
 }
 
-async function fetchInteractReply(priority: 'low' | 'normal' = 'normal'): Promise<any> {
+async function fetchInteractReply(priority: 'low' | 'normal' = 'normal', sceneId?: number): Promise<any> {
     if (!types.InteractRecordsRequest || !types.InteractRecordsReply) {
         throw new Error('访客记录 proto 未加载');
     }
 
     const body: Uint8Array = types.InteractRecordsRequest.encode(
-        types.InteractRecordsRequest.create({ global_scene_id: currentGlobalSceneId() }),
+        types.InteractRecordsRequest.create({ global_scene_id: Number.isInteger(Number(sceneId)) && Number(sceneId) > 0 ? Number(sceneId) : currentGlobalSceneId() }),
     ).finish();
     const errors: string[] = [];
     let lastGatewayError: any = null;
@@ -143,25 +148,102 @@ function normalizeInteractRecord(record: any, index: number): any {
     return normalized;
 }
 
-async function fetchInteractRecords(priority: 'low' | 'normal'): Promise<any[]> {
-    const reply: any = await fetchInteractReply(priority);
-    const records: any[] = Array.isArray(reply && reply.records) ? reply.records : [];
-    return records
-        .map((record: any, index: number) => normalizeInteractRecord(record, index))
+function resolveItemName(itemId: number): string {
+    const id = Number(itemId) || 0;
+    if (id <= 0) return '';
+    try { return String(getItemById(id)?.name || ''); } catch { return ''; }
+}
+
+function resolveDishName(dishId: number): string {
+    const id = Number(dishId) || 0;
+    if (id <= 0) return '';
+    try { return String(require('./restaurant/model').dishName(id) || ''); } catch { return ''; }
+}
+
+function buildV2Detail(record: any, actionLabel: string, sceneId: number): { text: string, itemId: number, itemCount: number } {
+    const detail = record?.detail || {};
+    const kind = Number(detail?.kind?.value ?? 0);
+    const product = detail?.product;
+    const action = detail?.action;
+    const dish = detail?.dish;
+    if (product) {
+        const name = resolveItemName(Number(product.item_id)) || '产物';
+        const count = Number(product.count) || 0;
+        return { text: count > 0 ? `${name} ×${count}` : name, itemId: Number(product.item_id) || 0, itemCount: count };
+    }
+    if (dish) {
+        const name = resolveDishName(Number(dish.dish_id)) || `菜品 ${Number(dish.dish_id) || 0}`;
+        const count = Number(dish.count) || 0;
+        return { text: `${actionLabel} ${name}${count > 1 ? ` ×${count}` : ''}`, itemId: Number(dish.dish_id) || 0, itemCount: count };
+    }
+    if (action) {
+        const name = resolveItemName(Number(action.item_id)) || '互动道具';
+        const count = Number(action.count) || 0;
+        return { text: count > 0 ? `${name} ×${count}` : name, itemId: Number(action.item_id) || 0, itemCount: count };
+    }
+    return { text: kind > 0 ? actionLabel : actionLabel, itemId: 0, itemCount: 0 };
+}
+
+function normalizeInteractRecordV2(record: any, profiles: Map<number, any>, sceneId: number, index: number): any {
+    const actionType = toNum(record?.action_type);
+    const actorGid = toNum(record?.actor_gid);
+    const nick = String(profiles.get(actorGid)?.name || '').trim() || `GID:${actorGid}`;
+    const serverTimeSec = toNum(record?.server_time);
+    const actionLabel = getActionLabel(actionType, sceneId);
+    const detail = buildV2Detail(record, actionLabel, sceneId);
+    const normalized: any = {
+        key: `${serverTimeSec || 0}-${actorGid || 0}-${actionType || 0}-${index}`,
+        serverTimeSec,
+        serverTimeMs: serverTimeSec > 0 ? serverTimeSec * 1000 : 0,
+        actionType,
+        actionLabel,
+        actionDetail: detail.text,
+        visitorGid: actorGid,
+        nick,
+        avatarUrl: '',
+        cropId: 0,
+        cropName: '',
+        cropCount: detail.itemCount,
+        times: 1,
+        fromType: 0,
+        level: toNum(profiles.get(actorGid)?.level),
+        landId: 0,
+        flag1: 0,
+        flag2: 0,
+        sceneId,
+    };
+    return normalized;
+}
+
+async function fetchInteractRecords(priority: 'low' | 'normal', sceneId?: number): Promise<any[]> {
+    const reply: any = await fetchInteractReply(priority, sceneId);
+    const scene = Number.isInteger(Number(sceneId)) && Number(sceneId) > 0 ? Number(sceneId) : currentGlobalSceneId();
+    const legacy: any[] = Array.isArray(reply && reply.records) ? reply.records : [];
+    const normalized = legacy.map((record: any, index: number) => normalizeInteractRecord(record, index));
+    const profiles = new Map<number, any>();
+    for (const entry of (Array.isArray(reply?.profiles) ? reply.profiles : [])) {
+        const gid = toNum(entry?.gid) || toNum(entry?.profile?.gid);
+        if (gid) profiles.set(gid, entry?.profile || {});
+    }
+    const v2 = (Array.isArray(reply?.records_v2) ? reply.records_v2 : [])
+        .map((record: any, index: number) => normalizeInteractRecordV2(record, profiles, scene, index));
+    return [...normalized, ...v2]
         .sort((a: any, b: any) => (b.serverTimeSec - a.serverTimeSec) || (b.visitorGid - a.visitorGid) || (b.actionType - a.actionType));
 }
 
-async function getInteractRecords(priority: 'low' | 'normal' = 'normal'): Promise<any[]> {
-    if (priority === 'low' && interactRecordRequests.normal) return interactRecordRequests.normal;
-    const current = interactRecordRequests[priority];
+async function getInteractRecords(priority: 'low' | 'normal' = 'normal', sceneId?: number): Promise<any[]> {
+    const scene = Number.isInteger(Number(sceneId)) && Number(sceneId) > 0 ? Number(sceneId) : currentGlobalSceneId();
+    const key = `${priority}:${scene}`;
+    if (priority === 'low' && interactRecordRequests[`normal:${scene}`]) return interactRecordRequests[`normal:${scene}`];
+    const current = interactRecordRequests[key];
     if (current) return current;
 
-    const request = fetchInteractRecords(priority);
-    interactRecordRequests[priority] = request;
+    const request = fetchInteractRecords(priority, scene);
+    interactRecordRequests[key] = request;
     try {
         return await request;
     } finally {
-        if (interactRecordRequests[priority] === request) delete interactRecordRequests[priority];
+        if (interactRecordRequests[key] === request) delete interactRecordRequests[key];
     }
 }
 

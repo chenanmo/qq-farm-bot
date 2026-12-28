@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import net from 'node:net';
+import type { DeviceIdentity } from './device-identity';
 
 type Target = { ip: string; port: number };
 type Session = { sendKey: Buffer; recvKey: Buffer; f9: Buffer; uin: bigint; deviceId: Buffer; hostAppId: Buffer; psk: Buffer; ticket: Buffer };
@@ -94,12 +95,14 @@ function parseManual(body: Buffer, temp: any) {
         uin: identityFields.get(1) as bigint,
     };
 }
-function jsPlain(uin: bigint, appId: string, host: Buffer) { const mac = crypto.randomBytes(6); mac[0] = (mac[0] | 0x02) & 0xFE; const dev = U8(mac.toString('hex').match(/../g)!.join('-').toUpperCase()); const uin32 = BigInt.asUintN(32, uin); const info = (name: string) => Buffer.concat([pbl(1, U8('sessionkey')), pbv(2, uin32), pbl(3, dev), pbv(4, 1661404927), pbl(5, U8(name)), pbv(6, 0)]); const req = Buffer.concat([pbl(1, info('UnifiedPCWindows')), pbl(2, U8(appId)), pbv(4, 1), pbl(5, Buffer.alloc(0)), pbl(6, Buffer.alloc(0)), pbv(7, 1)]); return Buffer.concat([pbl(1, info('Windows')), pbl(2, U8('/cgi-bin/mmbiz-bin/js-login')), pbl(3, host), pbv(4, 5), pbl(5, req), pbl(6, U8(appId)), pbv(7, 1029), pbv(8, 1610627409), pbl(9, U8('WindowsxWebPlugin')), pbv(10, 573651281)]); }
+function jsPlain(uin: bigint, appId: string, host: Buffer, sessDevice?: Buffer) { const mac = sessDevice || (() => { const m = crypto.randomBytes(6); m[0] = (m[0] | 0x02) & 0xFE; return Buffer.from(m.toString('hex').toUpperCase().match(/../g)!.join('-')); })(); const uin32 = BigInt.asUintN(32, uin); const info = (name: string) => Buffer.concat([pbl(1, U8('sessionkey')), pbv(2, uin32), pbl(3, mac), pbv(4, 1661404927), pbl(5, U8(name)), pbv(6, 0)]); const req = Buffer.concat([pbl(1, info('UnifiedPCWindows')), pbl(2, U8(appId)), pbv(4, 1), pbl(5, Buffer.alloc(0)), pbl(6, Buffer.alloc(0)), pbv(7, 1)]); return Buffer.concat([pbl(1, info('Windows')), pbl(2, U8('/cgi-bin/mmbiz-bin/js-login')), pbl(3, host), pbv(4, 5), pbl(5, req), pbl(6, U8(appId)), pbv(7, 1029), pbv(8, 1610627409), pbl(9, U8('WindowsxWebPlugin')), pbv(10, 573651281)]); }
 function envelope(s: Session, plain: Buffer) { const enc = layout(s.sendKey, lz4Literal(plain)); const head = wpkg({ 1: 1, 2: s.uin, 3: 0, 4: 0, 5: 524545, 6: 11, 7: 0, 8: 0, 9: 0, 10: 1, 11: 0, 12: 0, 13: 0, 17: 0, 18: 1, 20: 1504, 21: 0, 22: s.uin, 23: 0, 25: 16, 26: 4, 28: 1, 29: 1, 30: 0 }, { 14: Buffer.alloc(0), 24: s.deviceId, 27: s.f9 }); const inner = short(0x0B41, 0, Buffer.concat([head, enc])); const b = Buffer.concat([Buffer.alloc(2), TRANSFER_PATH, Buffer.alloc(2), TRANSFER_HOST, Buffer.alloc(4), inner]); b.writeUInt16BE(TRANSFER_PATH.length); b.writeUInt16BE(TRANSFER_HOST.length, 2 + TRANSFER_PATH.length); b.writeUInt32BE(inner.length, 4 + TRANSFER_PATH.length + TRANSFER_HOST.length); const n = Buffer.alloc(4); n.writeUInt32BE(b.length); return Buffer.concat([n, b]); }
 async function targets(kind: 'long' | 'short') { const r = await fetch('http://aedns.weixin.qq.com/cgi-bin/default/getdns?clientversion=0&devicetype=Windows&uin=0&format=json', { headers: { 'User-Agent': 'MicroMessenger Client' } }); const d: any = await r.json(); const item = d?.dns?.domainlist?.find((x: any) => x.name === (kind === 'long' ? 'longcloud.weixin.com' : 'shortcloud.weixin.com')); const proto = kind === 'long' ? 'mmtlsovertcp' : 'http'; const ports = item?.protocollist?.find((x: any) => x.name === proto)?.portlist || []; const ips = (item?.iplist || []).map((x: any) => x.ip); const out = ips.flatMap((ip: string) => ports.map((port: number) => ({ ip, port }))); return out.length ? out : [{ ip: kind === 'long' ? '180.153.202.85' : '120.241.131.173', port: kind === 'long' ? 8080 : 80 }]; }
 
-export async function getNativeWxLoginCode(loginBuffer: string, appId: string): Promise<string> {
-    const { req, device, host } = manualRequest(loginBuffer, crypto.randomBytes(32));
+export async function getNativeWxLoginCode(loginBuffer: string, appId: string, device?: DeviceIdentity): Promise<string> {
+    // 设备块默认随机（旧行为）；给了稳定设备身份就按账号复用同一台设备。
+    const { req, device: fallbackDevice, host } = manualRequest(loginBuffer, device?.appDeviceId || crypto.randomBytes(32));
+    const appDevice = device?.appDeviceId || fallbackDevice;
     let session: Session | undefined;
     const failures: string[] = [];
     for (const t of (await targets('long')).slice(0, 6)) {
@@ -132,19 +135,19 @@ export async function getNativeWxLoginCode(loginBuffer: string, appId: string): 
                     const finish = hs(0x14, Buffer.concat([Buffer.from([0, 32]), hmac(expand(secret, 'client finished', Buffer.alloc(0), 32), hash)]));
                     await c.send(rec(0x16, gcm(hsKeys.ck, hsKeys.ci, 1, 0x16, finish)));
                     const h = hybrid(req);
-                    const body = Buffer.concat([wpkg({ 1:1,2:0,3:0,4:0,5:524545,6:11,7:0,8:0,9:0,10:1,11:0,12:0,13:0,17:0,18:1,20:1504,21:0,22:0,23:0,25:17,26:4,28:1,29:1,30:0 }, {14:Buffer.alloc(0),24:device,27:Buffer.alloc(0)}), h.wire]);
+                    const body = Buffer.concat([wpkg({ 1:1,2:0,3:0,4:0,5:524545,6:11,7:0,8:0,9:0,10:1,11:0,12:0,13:0,17:0,18:1,20:1504,21:0,22:0,23:0,25:17,26:4,28:1,29:1,30:0 }, {14:Buffer.alloc(0),24:appDevice,27:Buffer.alloc(0)}), h.wire]);
                     await c.send(rec(0x17, gcm(appKeys.ck, appKeys.ci, 2, 0x17, short(0x0D7D, 0, body))));
                     const ar = await c.take(); const auth = parseShort(gcm(appKeys.sk, appKeys.si, rxSeq++, ar.type, ar.body, true)); const s = parseManual(auth.body, h.temp);
                     const tickets = certHash ? ticketEntries.filter(entry => entry[0] === 1).map(ticket => ({ psk: expand(secret, 'PSK_ACCESS', certHash!, 32), ticket })) : [];
                     if (!s.sendKey || !s.recvKey || !s.uin || !tickets.length) throw new Error('ManualAuth did not return a usable session');
-                    session = { ...s, deviceId: device, hostAppId: host, ...tickets[0] }; c.close(); break;
+                    session = { ...s, deviceId: appDevice, hostAppId: host, ...tickets[0] }; c.close(); break;
                 }
             }
         } catch (error: any) { failures.push(`${t.ip}:${t.port} ${String(error?.message || error).slice(0, 120)}`); }
         if (session) break;
     }
     if (!session) throw new Error(`Unable to establish WeChat protocol session: ${failures.join('; ') || 'no HTTPDNS target succeeded'}`);
-    const env = envelope(session, jsPlain(session.uin, appId, session.hostAppId));
+    const env = envelope(session, jsPlain(session.uin, appId, session.hostAppId, device?.sessDevice));
     const early = async (target: Target) => {
         const ts = Math.floor(Date.now() / 1000);
         const ticket = session!.ticket;

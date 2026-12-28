@@ -120,10 +120,12 @@ function createDataProvider(options: DataProviderOptions) {
         getMsgBoardSnapshot: (accountRef: string, options?: any) => callWorkerApi(resolveAccountRefId(accountRef), 'getMsgBoardSnapshot', options || {}),
         operateMsgBoard: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateMsgBoard', action, input),
         getRanchState: (accountRef: string, view: string, shopId?: number, hostGid?: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getRanchState', view, shopId, hostGid),
-        runManualRanchPatrol: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'runManualRanchPatrol'),
+        runManualRanchPatrol: (accountRef: string, scope?: string) => callWorkerApi(resolveAccountRefId(accountRef), 'runManualRanchPatrol', scope),
         clearRanchIllustratedNew: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearRanchIllustratedNew'),
         prepareRanchAction: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'prepareRanchAction', action, input),
         operateRanch: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateRanch', action, input),
+        getRestaurantState: (accountRef: string, view = 'overview') => callWorkerApi(resolveAccountRefId(accountRef), 'getRestaurantState', view),
+        operateRestaurant: (accountRef: string, action: string, input: any) => callWorkerApi(resolveAccountRefId(accountRef), 'operateRestaurant', action, input),
         claimIllustratedRewards: (accountRef: string, type: number) => callWorkerApi(resolveAccountRefId(accountRef), 'claimIllustratedRewards', type),
         clearIllustratedNew: (accountRef: string, fruitIds: number[]) => callWorkerApi(resolveAccountRefId(accountRef), 'clearIllustratedNew', fruitIds),
         getSolarCalendar: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getSolarCalendar'),
@@ -137,7 +139,7 @@ function createDataProvider(options: DataProviderOptions) {
         clearFriendPetCache: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearFriendPetCache'),
         getFriendsCache: (accountRef: string, withStatus = false) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriendsCache', withStatus),
         clearFriendsCache: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'clearFriendsCache'),
-        getInteractRecords: (accountRef: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getInteractRecords'),
+        getInteractRecords: (accountRef: string, sceneId?: number) => callWorkerApi(resolveAccountRefId(accountRef), 'getInteractRecords', sceneId),
         getFriendLands: (accountRef: string, gid: number) => callWorkerApi(resolveAccountRefId(accountRef), 'getFriendLands', gid, true),
         getFriendInteractionItems: (accountRef: string) => (
             callWorkerApi(resolveAccountRefId(accountRef), 'getFriendInteractionItems', true)

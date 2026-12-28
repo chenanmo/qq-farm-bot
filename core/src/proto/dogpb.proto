@@ -20,6 +20,9 @@ message DogInfo {
     // ActivateDog 回包与紧随其后的 GetDogInfo 均为 1，ViewDog 之后消失；
     // 语义尚未完全证明，疑似“新获得未查看”标记，当前不参与业务判断。
     int64 field_10 = 10;
+    // 1.19.0.8 实测新增：12/13 为子消息（12={1,3}，13={2,4,5:[道具]}）。
+    bytes field_12 = 12;
+    bytes field_13 = 13;
 }
 
 // 狗狗装备/道具
@@ -154,3 +157,13 @@ message GetProtectLogsReply {
 
 // 服务端仅推送“记录有更新”的空事件，页面可在用户打开时再拉取完整列表。
 message NewProtectLogNotify {}
+
+// 1.19.0.8 新增推送：{1: 2001, 2: "同气连枝", 3: 1, 4: 30, 5: 1, 6: 1}（宠物技能触发）。
+message SkillTriggerNotify {
+    int64 field_1 = 1;
+    string field_2 = 2;
+    int64 field_3 = 3;
+    int64 field_4 = 4;
+    int64 field_5 = 5;
+    int64 field_6 = 6;
+}

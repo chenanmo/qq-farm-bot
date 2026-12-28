@@ -37,6 +37,8 @@ message IllustratedInfoV2 {
     repeated corepb.Item reward = 6;
     bool is_new = 7;
     repeated GuaranteeProgressV2 guarantees = 8;
+    // 1.19.0.8 实测新增（位于 8 与 10 之间，结构未解析）。
+    bytes field_9 = 9;
     // 2026-12-18 抓包 type=102（闪耀图鉴）：成色数据 {colors, collected_colors,...}
     IllustratedShineV2 shine = 10;
 }
@@ -53,6 +55,10 @@ message GetIllustratedListV2Reply {
     bool has_claimed_reward = 9;
     repeated corepb.BuffEffect buff_effects = 10;
     corepb.BuffEffect next_buff_effect = 11;
+    // 1.19.0.8 实测新增：12=1170/1230，13=64，14=1294。
+    int64 field_12 = 12;
+    int64 field_13 = 13;
+    int64 field_14 = 14;
 }
 
 message ClaimAllRewardsV2Request {
@@ -108,6 +114,7 @@ message IllustratedRewardRedDotNotifyV2 {
     bool normal_reward_available = 1;
     bool premium_reward_available = 2;
     bool ranch_reward_available = 3;
+    int64 field_4 = 4;  // 1.19.0.8 实测 = 1
 }
 
 enum ClearNewScope {

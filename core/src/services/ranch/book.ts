@@ -56,6 +56,44 @@ async function readNormalBook(): Promise<any> {
     return normal;
 }
 
+/**
+ * 图鉴优先（刷巨无霸）目标缓存：登录后首次使用时拉取一次图鉴，
+ * 按图鉴展示顺序（illustratedSort）记录每只动物 giant 是否已解锁；
+ * 成功收获巨无霸后由 actions 调用 invalidateBookTargetCache()，下次巡查重新拉取。
+ */
+interface GiantBookTarget { fruitId: number; animalId: number; unlocked: boolean }
+let giantTargetCache: { entries: GiantBookTarget[] } | null = null;
+
+function buildGiantTargets(normal: any): GiantBookTarget[] {
+    const list = Array.isArray(normal?.list) ? normal.list : [];
+    const sorted = [...list].sort((a: any, b: any) => (illustratedSort.get(a.fruit_id) ?? a.fruit_id) - (illustratedSort.get(b.fruit_id) ?? b.fruit_id));
+    const out: GiantBookTarget[] = [];
+    for (const entry of sorted) {
+        const fruitId = Number(entry.fruit_id) || 0;
+        const cfg = animalByProduct.get(fruitId);
+        if (!cfg?.id) continue;
+        out.push({ fruitId, animalId: Number(cfg.id), unlocked: !!entry.giant?.unlocked });
+    }
+    return out;
+}
+
+async function ensureGiantTargets(force = false): Promise<GiantBookTarget[]> {
+    if (giantTargetCache && !force) return giantTargetCache.entries;
+    const normal = await readNormalBook();
+    giantTargetCache = { entries: buildGiantTargets(normal) };
+    return giantTargetCache.entries;
+}
+
+/** 返回图鉴顺序中第一只 giant 尚未解锁的动物 ID；全部解锁返回 null。 */
+async function getBookTargetAnimalId(): Promise<number | null> {
+    const entries = await ensureGiantTargets();
+    return entries.find(row => !row.unlocked)?.animalId ?? null;
+}
+
+function invalidateBookTargetCache(): void {
+    giantTargetCache = null;
+}
+
 const SHINE_COLORS: Record<number, string> = { 1: '黄金', 2: '紫晶', 3: '蓝晶', 4: '白晶', 5: '黑晶' };
 const SHINE_TIERS: Record<number, string> = { 1: '微光', 2: '流光', 3: '耀光', 4: '璀璨', 5: '极曜' };
 const BOOK_BUFF_NAMES: Record<number, string> = {
@@ -290,4 +328,4 @@ async function claimBook(plan: any): Promise<{ rewards: any[]; completed: number
     return { rewards, completed: plan.count };
 }
 
-module.exports = { getBook, prepareBookClaim, claimBook, clearGiantBookNew };
+module.exports = { getBook, prepareBookClaim, claimBook, clearGiantBookNew, getBookTargetAnimalId, ensureGiantTargets, invalidateBookTargetCache };

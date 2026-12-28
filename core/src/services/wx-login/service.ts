@@ -3,6 +3,7 @@ import { getChannel, isChannelAvailable } from './channels/registry';
 import type { ChannelCredential, ChannelId, ScanChannel } from './channels/types';
 import { ChannelExchangeError } from './channels/types';
 import { getNativeWxLoginCode } from './native-protocol';
+import { getDeviceIdentity } from './device-identity';
 import { getEnhancedCode } from './enhanced-provider';
 import { seedDeviceCookies } from './channels/device-identity';
 const { createModuleLogger } = require('../logger');
@@ -161,7 +162,8 @@ export class WxLoginService {
 
     async issueCode(session: WxLoginSession | Pick<WxLoginSession, 'loginBuffer'>, appId: string): Promise<string> {
         if (!session.loginBuffer) throw new Error('WeChat login session has not been confirmed');
-        return getNativeWxLoginCode(session.loginBuffer, appId);
+        // 同一账号始终呈现同一台设备：种子持久化在数据目录，按 openid 派生。
+        return getNativeWxLoginCode(session.loginBuffer, appId, getDeviceIdentity((session as WxLoginSession).openid));
     }
 
     /**

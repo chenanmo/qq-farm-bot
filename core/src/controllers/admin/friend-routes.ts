@@ -134,7 +134,9 @@ function mountFriendRoutes(app: Application, ctx: AdminContext): void {
         const id = getAccId(ctx, req);
         if (!id) return res.status(400).json({ ok: false, error: 'Missing x-account-id' });
         try {
-            const data = await ctx.provider.getInteractRecords(id);
+            const rawScene = req.query.scene ?? req.query.global_scene_id;
+            const scene = rawScene === undefined ? undefined : Number(rawScene);
+            const data = await ctx.provider.getInteractRecords(id, Number.isInteger(scene) && scene > 0 ? scene : undefined);
             res.json({ ok: true, data });
         } catch (e: any) {
             handleApiError(res, e);

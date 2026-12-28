@@ -191,8 +191,36 @@ function verifyClaimDecorRewardReply(reply: any, marker: any): any {
     return { rewards: rewards.map(itemDto), count: marker.pendingGifts, slot: marker.slot };
 }
 
+async function prepareRecallDecor(raw: any, slotInput: any): Promise<any> {
+    const slot = Number(slotInput);
+    if (!Number.isInteger(slot) || slot < 1) throw error('INVALID_ARGUMENT', '请选择要收回的装扮位');
+    const panel = await getRanchDecorPanel(raw);
+    const entry = panel.placed.find((row: any) => Number(row.slot) === slot);
+    if (!entry) throw error('RANCH_DECOR_NOT_FOUND', '该装扮位没有放置闪耀动物');
+    return {
+        slot,
+        entry,
+        label: `收回${entry.name}`,
+        payload: { slot_index: slot },
+        costItems: [],
+        expectedRewards: [],
+        marker: { slot, uid: entry.uid, itemId: entry.itemId, beforePlaced: panel.placedCount },
+    };
+}
+
+function verifyRecallDecorReply(reply: any, marker: any): any {
+    const panelRaw = reply?.panel || pickPanel(reply);
+    const panel = panelRaw ? parsePanel(panelRaw) : null;
+    if (panel) {
+        if (panel.placed.some((row: any) => Number(row.slot) === Number(marker.slot))) throw error('RANCH_DECOR_FAILED', '收回结果未生效，请刷新后确认');
+        return { placedCount: panel.placedCount, slot: Number(marker.slot) };
+    }
+    if (Array.isArray(reply?.entries) && reply.entries.some((entry: any) => Number(entry?.slot_index || 0) > 0)) throw error('RANCH_DECOR_FAILED', '收回结果未生效，请刷新后确认');
+    return { placedCount: Math.max(0, Number(marker?.beforePlaced || 1) - 1), slot: Number(marker.slot) };
+}
+
 module.exports = {
-    getRanchDecorPanel, preparePlaceDecor, verifyPlaceDecorReply, parsePanel,
+    getRanchDecorPanel, preparePlaceDecor, verifyPlaceDecorReply, parsePanel, prepareRecallDecor, verifyRecallDecorReply,
     prepareClaimDecorReward, verifyClaimDecorRewardReply,
     SHINE_COLORS, SHINE_TIERS, DECOR_LIMIT, SHINE_GIFT_ITEM_ID,
 };

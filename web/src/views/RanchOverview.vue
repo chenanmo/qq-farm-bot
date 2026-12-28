@@ -24,26 +24,27 @@ const { refresh } = useRanchLoader('overview')
 const { remainingSeconds } = useRanchClock()
 useRanchUnmountReset()
 
-const manualPatrolLoading = ref(false)
-async function runManualPatrol() {
+const manualPatrolLoading = ref<'own' | 'friends' | ''>('')
+async function runManualPatrol(scope: 'own' | 'friends') {
   const accountId = currentAccountId.value
   if (!accountId || manualPatrolLoading.value)
     return
-  manualPatrolLoading.value = true
+  manualPatrolLoading.value = scope
+  const label = scope === 'friends' ? '好友牧场' : '自家牧场'
   try {
-    const result = await ranchStore.runManualPatrol(accountId)
+    const result = await ranchStore.runManualPatrol(accountId, scope)
     if (result?.started)
-      toast.success('已开始牧场巡查，进度见运行日志')
+      toast.success(`已开始${label}巡查，进度见运行日志`)
     else if (result?.reason === 'running')
       toast.info('牧场巡查正在进行中，请稍候')
     else
-      toast.info('当前没有可执行的牧场巡查')
+      toast.info(`当前没有可执行的${label}巡查`)
   }
   catch (error: any) {
     toast.error(error?.message || '手动巡查启动失败')
   }
   finally {
-    manualPatrolLoading.value = false
+    manualPatrolLoading.value = ''
   }
 }
 
@@ -247,8 +248,11 @@ function facilityMeter(f: any) {
                 <span class="i-carbon-task" /> <span>待处理</span>
               </h3>
               <div class="flex items-center gap-1">
-                <BaseButton variant="primary" size="sm" :loading="manualPatrolLoading" :disabled="!isOnline || manualPatrolLoading" @click="runManualPatrol">
-                  立即巡查
+                <BaseButton variant="primary" size="sm" :loading="manualPatrolLoading === 'own'" :disabled="!isOnline || !!manualPatrolLoading" @click="runManualPatrol('own')">
+                  巡查自家
+                </BaseButton>
+                <BaseButton variant="secondary" size="sm" :loading="manualPatrolLoading === 'friends'" :disabled="!isOnline || !!manualPatrolLoading" @click="runManualPatrol('friends')">
+                  巡查好友
                 </BaseButton>
                 <BaseButton variant="text" size="sm" to="/ranch/personal">
                   管理动物<span class="i-carbon-chevron-right" aria-hidden="true" />

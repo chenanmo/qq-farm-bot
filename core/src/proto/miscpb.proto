@@ -8,3 +8,16 @@ message GetFollowGiftStatusReply {
     bool followed = 1;
     bool can_claim = 2;
 }
+
+// 1.19.0.8 新增：通用设置（回包 1 为 {name, value, field_3} 列表，如 default_globalscene / wx_recommend / disable_bigfarm / disable_restaurant）。
+message GetGenericSettingsRequest {
+    repeated string names = 1;  // 实测请求指定名称列表：default_globalscene / wx_recommend / disable_bigfarm / disable_restaurant
+}
+message GenericSettingEntry {
+    string name = 1;
+    bytes value = 2;
+    int64 field_3 = 3;
+}
+message GetGenericSettingsReply {
+    repeated GenericSettingEntry settings = 1;
+}

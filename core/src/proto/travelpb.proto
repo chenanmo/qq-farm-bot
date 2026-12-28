@@ -217,6 +217,8 @@ message GetTravelInfoReply {
     TravelData data = 1;
 }
 
+message GetTravelRedDotRequest {}
+
 message GetTravelRedDotReply {
     bytes field_1 = 1;   // 空 bytes = 无红点
 }

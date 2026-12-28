@@ -9,12 +9,14 @@ message BulletinItem {
     int64 status = 3;       // 1=已读
     // field 4 reserved
     int64 type = 5;         // 类型
+    string field_6 = 6;     // 1.19.0.8 实测：https:// 开头的链接
 }
 
 // ============ 请求/回复 ============
 message GetBulletinListRequest {
     int64 page_size = 2;
     int64 count = 1;        // 获取数量
+    int64 field_3 = 3;      // 1.19.0.8 实测 = 1
 }
 
 message GetBulletinListReply {

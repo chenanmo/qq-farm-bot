@@ -8,6 +8,7 @@ message AvatarFrame {
     int64 status = 2;       // 状态
     int64 equipped = 3;     // 是否装备
     int64 expire_time = 4;  // 过期时间
+    int64 field_5 = 5;      // 1.19.0.8 实测 = 1
 }
 
 // ============ 请求/回复 ============
@@ -22,5 +23,6 @@ message AvatarFramesOwnedReply {
 // ============ 通知 ============
 message AvatarFrameRedDotNotify {
     int32 frame_type = 2;
+    int32 field_1 = 1;  // 1.19.0.8 实测 = 1
     // 红点通知 (空消息体)
 }

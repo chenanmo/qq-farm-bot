@@ -27,8 +27,50 @@ message InteractRecordsRequest {
     int32 global_scene_id = 1;
 }
 
+// 1.19.0.8 实测：动态记录改为字段 2（records）+ 字段 3（玩家资料）的新格式，旧的字段 1 不再下发。
+message InteractDetailKind {
+    int64 value = 1;
+}
+message InteractDetailProduct {
+    int64 item_id = 1;
+    int64 count = 2;
+    int64 field_3 = 3;
+}
+message InteractDetailAction {
+    int64 item_id = 1;
+    int64 count = 2;
+    int64 field_3 = 3;
+}
+message InteractDetailDish {
+    int64 dish_id = 1;
+    int64 count = 2;
+}
+message InteractRecordV2Detail {
+    InteractDetailKind kind = 1;
+    InteractDetailProduct product = 3;
+    InteractDetailAction action = 7;
+    InteractDetailDish dish = 10;
+}
+message InteractRecordV2 {
+    int64 server_time = 1;
+    int32 action_type = 2;
+    int64 actor_gid = 3;
+    InteractRecordV2Detail detail = 4;
+}
+message InteractProfileV2 {
+    int64 gid = 1;
+    string name = 2;
+    bytes field_3 = 3;
+    int64 level = 4;
+}
+message InteractProfileEntryV2 {
+    int64 gid = 1;
+    InteractProfileV2 profile = 2;
+}
 message InteractRecordsReply {
     repeated InteractRecord records = 1;
+    repeated InteractRecordV2 records_v2 = 2;
+    repeated InteractProfileEntryV2 profiles = 3;
 }
 
 // --- 获取互动信息 ---
@@ -75,3 +117,10 @@ message GetInteractSummaryReply {
 message DismissInteractPopupRequest {}
 
 message DismissInteractPopupReply {}
+
+// 1.19.0.8 新增推送：{1: 1, 2: 时间戳, 3: 2}，字段语义未确认。
+message InteractNewRecordNotify {
+    int64 field_1 = 1;
+    int64 field_2 = 2;
+    int64 field_3 = 3;
+}

@@ -16,6 +16,8 @@ message SkinsOwnedRequest {}
 
 message SkinsOwnedReply {
     repeated SkinItem skins = 1;
+    // 1.19.0.8 实测新增：{1:皮肤id,2:1} 形状列表。
+    repeated bytes field_2 = 2;
 }
 
 // --- 获取已装备皮肤 ---
@@ -24,6 +26,7 @@ message SkinsEquippedRequest {}
 message SkinsEquippedReply {
     repeated SkinItem skins = 1;
     SkinEffectSelection effect_selection = 2;
+    bytes field_3 = 3;
 }
 
 message SkinEffectSelection {
