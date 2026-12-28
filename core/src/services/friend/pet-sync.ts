@@ -324,8 +324,6 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
     if (!gate.enabled) return { outcome: 'skipped', reason: gate.reason };
     if (Date.now() < syncBlockedUntil) return { outcome: 'skipped', reason: 'gateway_cooldown' };
     if (isFullSyncDoneToday()) return { outcome: 'fresh', reason: 'done_today' };
-    // 安静时段不进好友农场，与 checkFriends 保持一致；窗口结束后下一次定时检查会接上
-    if (!manual && visitStrategyRef().inFriendQuietHours()) return { outcome: 'skipped', reason: 'quiet_hours' };
 
     const state: any = getUserState();
     const myGid: number = toNum(state && state.gid);
