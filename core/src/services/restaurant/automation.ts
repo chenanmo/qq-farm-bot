@@ -4,6 +4,7 @@ const { getAutomation } = require('../../models/store');
 const { log } = require('../../utils/utils');
 const { readSnapshot } = require('./state');
 const model = require('./model');
+const { inFriendQuietHours, inFarmQuietHours } = require('../friend/visit-strategy');
 
 let nextOwnCheckAt = 0;
 let nextFriendCheckAt = 0;
@@ -12,6 +13,8 @@ let friendCursor = 0;
 let lastStudyHost = '';
 let lastOwnSkipNotice = '';
 let lastFriendSkipNotice = '';
+let ownQuietLogged = false;
+let friendQuietLogged = false;
 
 function logEvent(event: string, message: string, result: 'ok' | 'skipped' | 'error' = 'ok', extra: Record<string, any> = {}): void {
     try {
@@ -207,6 +210,22 @@ async function run(): Promise<void> {
     if (running) return;
     const auto: any = getAutomation();
     const now = Date.now();
+    const ownQuiet = inFarmQuietHours();
+    const friendQuiet = inFriendQuietHours();
+    if (ownQuiet && ownEnabled(auto) && now >= nextOwnCheckAt) {
+        nextOwnCheckAt = now + 5 * 60_000;
+        if (!ownQuietLogged) {
+            ownQuietLogged = true;
+            logEvent('restaurant_auto_own', '安静时段，跳过自身餐厅自动化', 'skipped', { reason: 'quiet_hours' });
+        }
+    } else if (!ownQuiet) ownQuietLogged = false;
+    if (friendQuiet && friendEnabled(auto) && now >= nextFriendCheckAt) {
+        nextFriendCheckAt = now + 5 * 60_000;
+        if (!friendQuietLogged) {
+            friendQuietLogged = true;
+            logEvent('restaurant_auto_friend', '安静时段，跳过好友餐厅自动化', 'skipped', { reason: 'quiet_hours' });
+        }
+    } else if (!friendQuiet) friendQuietLogged = false;
     const runOwnDue = ownEnabled(auto) && now >= nextOwnCheckAt;
     const runFriendDue = friendEnabled(auto) && now >= nextFriendCheckAt;
     if (!runOwnDue && !runFriendDue) return;
