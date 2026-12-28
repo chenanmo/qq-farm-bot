@@ -21,6 +21,7 @@ const { getUserState, waitForGatewayIdle, getGatewayLoad } = require('../../util
 const { isGatewayYieldError, isGatewayHealthyForBusiness } = require('../../utils/low-priority-gate');
 const { runWithRequestClass } = require('../../utils/request-context');
 const { toNum, log, logWarn, sleep, getSystemDateKey } = require('../../utils/utils');
+const { getDailyStaggerOffsetMs, getLocalMsSinceMidnight } = require('../daily-stagger');
 const { createScheduler } = require('../scheduler');
 const { runExclusiveAutomationTask } = require('../automation-lock');
 const { getDataFile } = require('../../config/runtime-paths');
@@ -75,6 +76,9 @@ const SYNC_FAST_INTERVAL_MS: number = 3 * 60 * 1000;
 const SYNC_CONTENTION_RETRY_MS: number = 60 * 1000;
 // 不参与登录关键路径：登录序列（每日礼包 → 任务 → 神秘商店）串行跑完之后再排
 const SYNC_STARTUP_DELAY_MS: number = 90 * 1000;
+// 每日首轮固定从 00:10 之后开始，再叠加按账号+日期派生的 0~9.5 分钟错峰，避免多账号零点后同刻涌进好友农场。
+const PET_SYNC_DAILY_START_MS: number = 10 * 60 * 1000;
+const PET_SYNC_STAGGER_WINDOW_MS: number = 10 * 60 * 1000;
 // 单轮硬超时：配额封顶 25 位、每位最多 2 个 20 秒超时的 RPC，正常远低于这个上限。
 // 超过说明某个等待没有收敛，强制结束本轮并让轮次链继续。
 const SYNC_ROUND_TIMEOUT_MS: number = 15 * 60 * 1000;
@@ -183,6 +187,7 @@ function describeDeferReason(reason: string): string {
     if (reason === 'switch_off') return '开关已关闭';
     if (reason === 'partial_list') return '好友详情暂未齐全';
     if (reason === 'stopped_today') return '今日已手动停止';
+    if (reason === 'daily_wait') return '等待每日 00:10 后的账号错峰时间';
     if (reason === 'round_timeout') return '本轮超时中止';
     return reason || '未知';
 }
@@ -225,6 +230,13 @@ export function planNextSyncPacing(result: FriendPetSyncResult | null | undefine
             quota: current.rampLocked
                 ? current.quota
                 : Math.min(SYNC_MAX_PER_ROUND_CAP, current.quota + SYNC_MAX_PER_ROUND_STEP),
+            rampLocked: current.rampLocked,
+        };
+    }
+    if (reason === 'daily_wait') {
+        return {
+            delayMs: Math.max(1000, getFriendPetSyncDailyWaitMs()),
+            quota: current.quota,
             rampLocked: current.rampLocked,
         };
     }
@@ -324,6 +336,8 @@ async function runFriendPetSyncRound(manual: boolean): Promise<FriendPetSyncResu
     if (!gate.enabled) return { outcome: 'skipped', reason: gate.reason };
     if (Date.now() < syncBlockedUntil) return { outcome: 'skipped', reason: 'gateway_cooldown' };
     if (isFullSyncDoneToday()) return { outcome: 'fresh', reason: 'done_today' };
+    // 自动同步在每天 00:10 + 账号错峰之前不启动；手动同步不受限制。
+    if (!manual && getFriendPetSyncDailyWaitMs() > 0) return { outcome: 'skipped', reason: 'daily_wait' };
 
     const state: any = getUserState();
     const myGid: number = toNum(state && state.gid);
@@ -568,6 +582,18 @@ function scheduleNextSyncRound(delayMs: number): void {
         }
         if (generation === syncGeneration) scheduleNextSyncRound(nextDelayMs);
     });
+}
+
+/** 本账号当天宠物同步的允许开始时间：00:10 + 按账号与日期派生的固定错峰（0~10 分钟）。 */
+export function getFriendPetSyncStartAtMs(nowMs: number = Date.now(), accountId: string = process.env.FARM_ACCOUNT_ID || ''): number {
+    const todayKey = getSystemDateKey(nowMs);
+    const offsetMs = getDailyStaggerOffsetMs(`${accountId}:pet-sync:${todayKey}`) % PET_SYNC_STAGGER_WINDOW_MS;
+    const elapsedMs = getLocalMsSinceMidnight(nowMs);
+    return Math.floor(nowMs - elapsedMs) + PET_SYNC_DAILY_START_MS + offsetMs;
+}
+
+export function getFriendPetSyncDailyWaitMs(nowMs: number = Date.now(), accountId: string = process.env.FARM_ACCOUNT_ID || ''): number {
+    return Math.max(0, getFriendPetSyncStartAtMs(nowMs, accountId) - nowMs);
 }
 
 export function startFriendPetSyncTimer(options: { force?: boolean; immediate?: boolean } = {}): void {
