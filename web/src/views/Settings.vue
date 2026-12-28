@@ -317,7 +317,7 @@ const localStrategySettings = ref({
   plantIntervalSeconds: 1.5,
   friendBadTargetsText: '',
   intervals: { farmMin: 2, farmMax: 5, friendMin: 10, friendMax: 15, helpMin: 10, helpMax: 15, stealMin: 10, stealMax: 15 },
-  friendQuietHours: { enabled: false, start: '23:00', end: '07:00', continueFarm: true },
+  friendQuietHours: { enabled: false, start: '23:00', end: '07:00', continueFarm: true, closeHelpQuiet: true },
 })
 
 const plantingStrategyOptions = [
@@ -817,6 +817,7 @@ function syncLocalStrategySettings() {
         start: '23:00',
         end: '07:00',
         continueFarm: true,
+        closeHelpQuiet: true,
         ...(settings.value.friendQuietHours || {}),
       },
     }))
@@ -2415,6 +2416,11 @@ onBeforeUnmount(() => {
               <BaseSwitch
                 v-model="localStrategySettings.friendQuietHours.enabled"
                 label="启用静默时段"
+              />
+              <BaseSwitch
+                v-model="localStrategySettings.friendQuietHours.closeHelpQuiet"
+                label="密友互助也受静默时段限制"
+                :disabled="!localStrategySettings.friendQuietHours.enabled"
               />
               <div class="flex items-center gap-2">
                 <NTimePicker

@@ -150,6 +150,7 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         start: '01:00',
         end: '07:30',
         continueFarm: true,
+        closeHelpQuiet: true,
     },
     knownFriendGids: [],
     knownFriendGidSyncCooldownSec: DEFAULT_KNOWN_FRIEND_GID_SYNC_COOLDOWN_SEC,
@@ -480,6 +481,9 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
             continueFarm: src.friendQuietHours.continueFarm !== undefined
                 ? !!src.friendQuietHours.continueFarm
                 : (old.continueFarm !== undefined ? !!old.continueFarm : true),
+            closeHelpQuiet: src.friendQuietHours.closeHelpQuiet !== undefined
+                ? !!src.friendQuietHours.closeHelpQuiet
+                : (old.closeHelpQuiet !== undefined ? !!old.closeHelpQuiet : true),
         };
     }
 
