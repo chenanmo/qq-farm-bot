@@ -111,17 +111,6 @@ const opening = computed(() => state.value?.opening || null)
 const battlePass = computed(() => state.value?.battlePass || null)
 const openingTierMax = computed(() => Math.max(1, ...(opening.value?.tiers || []).map((t: any) => Number(t.threshold || 0))))
 const openingStarPercent = computed(() => Math.min(100, Math.round(Number(opening.value?.tierPoints || 0) / openingTierMax.value * 100)))
-const battleScoreMax = computed(() => {
-  const pass = battlePass.value
-  if (!pass)
-    return 1
-  const tiers = pass.tiers || []
-  const reachedTier = tiers.filter((t: any) => Number(t.tierId) <= Number(pass.level || 0)).pop()
-  const nextTier = tiers.find((t: any) => Number(t.tierId) > Number(pass.level || 0))
-  const base = Number(reachedTier?.threshold || 0)
-  const target = Number(nextTier?.threshold || 0)
-  return target > base ? target - base : Math.max(1, Number(pass.score || 0), 1)
-})
 const battleScorePercent = computed(() => {
   const pass = battlePass.value
   if (!pass)
@@ -643,9 +632,6 @@ function friendInitial(friend: any): string {
 }
 function markImageFailed(key: string) {
   failedImages[key] = true
-}
-function hasBuildItem(category: string) {
-  return (state.value?.build?.items || []).some((i: any) => i.category === category)
 }
 </script>
 
