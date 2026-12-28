@@ -19,7 +19,7 @@ const {
     getAllFriends, enterFriendFarm, leaveFriendFarm, helpFarming,
     putWeedsDetailed, putInsectsDetailed,
 } = require('./api');
-const { analyzeFriendLands, handleFriendAccessError, inFriendQuietHours } = require('./visit-strategy');
+const { analyzeFriendLands, handleFriendAccessError } = require('./visit-strategy');
 const { canScanFriend, extractReplyFriends, getInvalidKnownFriendGidSet } = require('./gid-manager');
 const {
     checkDailyReset, isFriendCheckRunning, getRemainingBadOperationTimes,
@@ -269,8 +269,6 @@ async function runRound(): Promise<any> {
 
     const minutes = getSystemClockMinutes();
     if (!plan.isBadNightWindowAt(minutes)) return { done: true, reason: 'outside_window' };
-    // 凌晨捣乱属于好友任务：静默时段内暂停，窗口结束前恢复。
-    if (inFriendQuietHours()) return retryAfter(60_000);
     if (running) return retryAfter(30_000);
     if (isFriendCheckRunning()) return retryAfter(30_000);
     if (!isGatewayHealthyForBusiness(getGatewayLoad())) return retryAfter(60_000);

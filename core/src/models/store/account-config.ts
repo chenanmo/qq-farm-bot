@@ -196,6 +196,9 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
             continueFarm: cfg.friendQuietHours.continueFarm !== undefined
                 ? !!cfg.friendQuietHours.continueFarm
                 : (old.continueFarm !== undefined ? !!old.continueFarm : true),
+            closeHelpQuiet: cfg.friendQuietHours.closeHelpQuiet !== undefined
+                ? !!cfg.friendQuietHours.closeHelpQuiet
+                : (old.closeHelpQuiet !== undefined ? !!old.closeHelpQuiet : true),
         };
     }
 

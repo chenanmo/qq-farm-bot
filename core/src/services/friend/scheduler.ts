@@ -22,6 +22,7 @@ const {
     getAutoAcceptHarvestStealEnabled,
     getAutoAcceptHarvestStealHarvest,
     getAutoAcceptHarvestStealSteal,
+    getFriendQuietHours,
 } = require('../../models/store');
 const { sellAllFruits } = require('../warehouse');
 const { getCareerInfo } = require('../career');
@@ -302,18 +303,28 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const onlyBad: boolean = options.onlyBad || false;
     const ignoreExpLimit: boolean = options.ignoreExpLimit || false;
 
-    const effectiveHelpEnabled: boolean = onlyHelp ? true : (onlySteal || onlyBad ? false : helpEnabled);
-    const effectiveStealEnabled: boolean = onlySteal ? true : (onlyHelp || onlyBad ? false : stealEnabled);
+    const ignoreQuietHours: boolean = options.ignoreQuietHours === true;
+    // 密友互助可由用户选择是否受静默时段限制；其它好友任务（帮收/偷菜等）在静默时段一律暂停。
+    const quietCfg: any = getFriendQuietHours();
+    const closeHelpAllowedInQuiet: boolean = quietCfg?.closeHelpQuiet === false;
+    const quietNow: boolean = !ignoreQuietHours && inFriendQuietHours();
+    if (quietNow && !closeHelpAllowedInQuiet) return false;
+
+    let effectiveHelpEnabled: boolean = onlyHelp ? true : (onlySteal || onlyBad ? false : helpEnabled);
+    let effectiveStealEnabled: boolean = onlySteal ? true : (onlyHelp || onlyBad ? false : stealEnabled);
     // 自动捣乱已经独立到 00:30–01:30 的凌晨调度，普通好友巡查不再顺手放草/放虫。
-    const effectiveBadEnabled: boolean = onlyBad;
+    let effectiveBadEnabled: boolean = onlyBad;
     const effectiveCloseHelpHarvest: boolean = onlySteal || onlyBad ? false : closeHelpHarvestEnabled;
     const effectiveCloseHelpPlant: boolean = onlySteal || onlyBad ? false : closeHelpPlantEnabled;
+    if (quietNow) {
+        effectiveHelpEnabled = false;
+        effectiveStealEnabled = false;
+        effectiveBadEnabled = false;
+    }
 
     const hasAnyFriendOp: boolean = effectiveHelpEnabled || effectiveStealEnabled || effectiveBadEnabled
         || effectiveCloseHelpHarvest || effectiveCloseHelpPlant;
-    const ignoreQuietHours: boolean = options.ignoreQuietHours === true;
     if (isCheckingFriends || !state.gid || !hasAnyFriendOp) return false;
-    if (!ignoreQuietHours && inFriendQuietHours()) return false;
 
     isCheckingFriends = true;
     checkDailyReset();
@@ -321,7 +332,7 @@ export async function checkFriends(options: CheckFriendsOptions = {}): Promise<b
     const roundDate = getSystemDateKey();
     const canContinue = (): boolean => generation === friendLoopGeneration
         && !!getUserState().gid && isAutomationOn('friend')
-        && (ignoreQuietHours || !inFriendQuietHours())
+        && (ignoreQuietHours || !inFriendQuietHours() || closeHelpAllowedInQuiet)
         && getSystemDateKey() === roundDate && isGatewayHealthyForBusiness(getGatewayLoad());
 
     async function waitStealGap(target: any): Promise<void> {

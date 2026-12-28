@@ -115,6 +115,8 @@ export interface QuietHoursConfig {
   start: string;
   end: string;
   continueFarm: boolean;
+  /** 密友互助是否也受静默时段限制；false 时静默时段仍可执行密友帮收/帮种。 */
+  closeHelpQuiet: boolean;
 }
 
 export interface AccountConfig {

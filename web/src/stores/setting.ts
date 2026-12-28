@@ -149,6 +149,7 @@ export interface FriendQuietHoursConfig {
   start?: string
   end?: string
   continueFarm?: boolean
+  closeHelpQuiet?: boolean
 }
 
 export interface PushChannelOption {
@@ -444,7 +445,7 @@ function createDefaultSettings(): SettingsState {
     bagSeedFallbackStrategy: 'level',
     friendBadTargets: [],
     intervals: {},
-    friendQuietHours: { enabled: false, start: '23:00', end: '07:00', continueFarm: true },
+    friendQuietHours: { enabled: false, start: '23:00', end: '07:00', continueFarm: true, closeHelpQuiet: true },
     automation: {},
     ui: {},
     offlineReminder: normalizeOfflineConfig(),
