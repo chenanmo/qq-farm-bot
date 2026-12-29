@@ -9,7 +9,6 @@ const { createConfigStorage } = require('./config-storage');
 const { storageError } = require('../../services/json-db');
 const { parseHourOfDay } = require('../../utils/hour-of-day');
 const { RANCH_AUTOMATION_DEFAULTS, normalizeRanchSetting, migrateRanchMarketAutomation } = require('../../config/ranch-automation');
-const { RESTAURANT_AUTOMATION_DEFAULTS, normalizeRestaurantSetting } = require('../../config/restaurant-automation');
 
 const STORE_FILE: string = getDataFile('store.json');
 const ACCOUNTS_FILE: string = getDataFile('accounts.json');
@@ -61,7 +60,6 @@ const DEFAULT_LOGIN_SETTINGS: LoginSettings = {
 const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
     automation: {
         ...RANCH_AUTOMATION_DEFAULTS,
-        ...RESTAURANT_AUTOMATION_DEFAULTS,
         farm: true,
         farm_harvest_tiangong: true,
         farm_push: true,
@@ -131,6 +129,62 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         skip_own_weed_bug: true,
         skip_auto_social_cleanup: false,
         show_manual_fertilizer: true,
+        // QQ 餐厅日常自动化：默认关闭，由餐厅策略设置单独开启。
+        restaurant_auto_enabled: false,
+        restaurant_auto_task: false,
+        restaurant_auto_activity_claim: false,
+        /** 商城「每日福利」等免费限购商品：随餐厅自动化一并自动领取，默认开启 */
+        restaurant_auto_mall_free: true,
+        restaurant_auto_mall_daily_welfare: true,
+        restaurant_auto_mall_opening_share: true,
+        restaurant_auto_clean_trash: false,
+        restaurant_auto_clean_social_items: false,
+        restaurant_auto_use_items: false,
+        /** 自动摆放餐厅装饰道具（大麦 / 满堂红 / 彩蝶迎宾），默认关闭，与外卖道具分开 */
+        restaurant_auto_use_decor: false,
+        /** 自动购买外卖（厨神券 / 钻石拆分为独立开关与份数，默认关闭、每类 1 份） */
+        restaurant_auto_buy_takeout: false,
+        restaurant_auto_buy_takeout_count: 1,
+        restaurant_auto_buy_takeout_voucher: false,
+        restaurant_auto_buy_takeout_voucher_count: 1,
+        restaurant_auto_buy_takeout_diamond: false,
+        restaurant_auto_buy_takeout_diamond_count: 1,
+        /** 自动购买外卖 · 限时商店（默认关闭，与礼包商店分开控制） */
+        restaurant_auto_buy_takeout_limited_voucher: false,
+        restaurant_auto_buy_takeout_limited_diamond: false,
+        restaurant_auto_buy_takeout_limited_diamond_count: 1,
+        restaurant_auto_study: false,
+        restaurant_auto_recall_study: false,
+        restaurant_auto_research_recipe: false,
+        restaurant_auto_select_dish: false,
+        restaurant_auto_hire: false,
+        restaurant_auto_restock: false,
+        restaurant_auto_claim_reward: false,
+        restaurant_auto_patrol: false,
+        restaurant_auto_mooch: false,
+        restaurant_auto_place_items: false,
+        restaurant_interval_minutes: 30,
+        restaurant_coin_reserve: 0,
+        restaurant_daily_coin_limit: 0,
+        restaurant_hire_hours: 6,
+        restaurant_hire_limit: 0,
+        restaurant_hire_roles: [1, 2, 3],
+        restaurant_friend_gids: [],
+        restaurant_friend_blacklist: [],
+        restaurant_quiet_enabled: false,
+        restaurant_quiet_start: '23:00',
+        restaurant_quiet_end: '07:00',
+        restaurant_study_limit: 0,
+        restaurant_restock_threshold: 100,
+        restaurant_restock_count: 0,
+        restaurant_dish_strategy: 'level',
+        restaurant_main_dish: 0,
+        restaurant_side_dish: 0,
+        restaurant_fallback_strategy: 'none',
+        restaurant_inventory_first: true,
+        restaurant_allow_stock_loss: false,
+        restaurant_decor_budget: 0,
+        restaurant_auto_reveal_hint: false,
     },
     plantingStrategy: 'max_exp',
     preferredSeedId: 0,
@@ -348,6 +402,10 @@ function cloneAccountConfig(base: Partial<AccountConfig> = DEFAULT_ACCOUNT_CONFI
         : {} as Partial<AutomationConfig>;
     const automation: AutomationConfig = { ...DEFAULT_ACCOUNT_CONFIG.automation };
     for (const key of Object.keys(automation) as Array<keyof AutomationConfig>) {
+        if (key === 'restaurant_friend_gids' || key === 'restaurant_friend_blacklist' || key === 'restaurant_hire_roles') {
+            (automation as any)[key] = [...(srcAutomation[key] ?? automation[key])];
+            continue;
+        }
         if (key === 'fertilizer_land_types') {
             automation[key] = normalizeFertilizerLandTypes(srcAutomation[key], DEFAULT_FERTILIZER_LAND_TYPES);
             continue;
@@ -416,6 +474,74 @@ function normalizeFertilizerMode(value: unknown, fallback: FertilizerMode): Fert
     return FERTILIZER_MODES.has(value as FertilizerMode) ? value as FertilizerMode : fallback;
 }
 
+/**
+ * 自动化里的时间项 "HH:MM"（卖薯开始时间、稀有商店执行时段）。
+ * 空串 / 非法值一律当「不限时段」，避免把界面输错的东西变成「永远不做」；
+ * 历史存档中被 `!!value` 折成 false 的值也必须还原成空串，否则下拉框会显示 "false"。
+ */
+function normalizeAutomationTime(value: unknown): string {
+    const raw = String(value ?? '').trim();
+    if (!raw) return '';
+    const match = /^(\d{1,2})\s*[:：]\s*(\d{1,2})$/.exec(raw);
+    if (!match) return '';
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    if (!Number.isFinite(hour) || !Number.isFinite(minute)) return '';
+    const clampedHour = Math.max(0, Math.min(23, hour));
+    const clampedMinute = Math.max(0, Math.min(59, minute));
+    return `${String(clampedHour).padStart(2, '0')}:${String(clampedMinute).padStart(2, '0')}`;
+}
+
+/**
+ * 单个 automation 键的归一。两处写入路径（`normalizeAccountConfig` 读账号存档、
+ * `applyConfigSnapshot` 保存设置页）必须共用这一份，否则选法配置会被另一处 `!!v` 布尔化：
+ * 2026-10-19 的 bug 就是雇佣班次/特长在保存时被折成 true，再读回来落回默认档。
+ * `current` 是该键归一前的现值，非法值一律回到它而不是硬编码默认。
+ */
+function normalizeAutomationValue(key: string, value: unknown, current: any): any {
+    if (key === 'fertilizer') {
+        return normalizeFertilizerMode(value, current);
+    }
+    if (key === 'fertilizer_land_types') {
+        return normalizeFertilizerLandTypes(value, current);
+    }
+    if (key.startsWith('ranch_')) {
+        return normalizeRanchSetting(key, value);
+    }
+    if (key === 'fertilizer_smart_seconds') {
+        return Math.max(30, Math.min(3600, Number(value) || 300));
+    }
+    // "HH:MM" 是字符串项，不夹取就会被折成 true，闸门直接失效。
+    if (key === 'rare_shop_execute_time') {
+        return normalizeAutomationTime(value);
+    }
+    // 稀有商店错峰是数字项，0 不能折成 false；false 读回来会在输入框里显示异常。
+    if (key === 'rare_shop_stagger_minutes') {
+        return Math.max(0, Math.min(59, Math.floor(Number(value) || 0)));
+    }
+    // 密友自动化的间隔与多选 GID 同理：不显式归一会被下面的 `!!value` 折成 true。
+    if (key === 'close_friend_auto_interval_minutes') {
+        return Math.max(5, Math.min(1440, Number.parseInt(String(value), 10) || 30));
+    }
+    // 看护目标天数是数字项：不归一就会被 `!!value` 折成 true（等于 1 天）。
+    if (key === 'pet_auto_feed_target_days') {
+        return Math.max(1, Math.min(30, Math.floor(Number(value)) || 3));
+    }
+    if (key.startsWith('restaurant_')) return require('../../config/restaurant-policy').normalizeOption(key, value, current);
+    if (key === 'close_friend_auto_gids') {
+        return Array.isArray(value)
+            ? [...new Set(value.map(gid => String(gid).trim()).filter(gid => /^[1-9]\d*$/.test(gid)))]
+            : [];
+    }
+    // 同游邀请 / 接受白名单同理：数组项显式归一，别被末尾的 `!!value` 折成 true。
+    if (key === 'travel_auto_invite_uids' || key === 'travel_auto_accept_uids') {
+        return Array.isArray(value)
+            ? [...new Set(value.map(uid => String(uid).trim()).filter(uid => /^[1-9]\d{4,19}$/.test(uid)))]
+            : [];
+    }
+    return !!value;
+}
+
 function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accountFallbackConfig): AccountConfig {
     const src: Record<string, any> = (input && typeof input === 'object') ? input as Record<string, any> : {};
     const cfg = cloneAccountConfig(fallback || DEFAULT_ACCOUNT_CONFIG);
@@ -434,7 +560,7 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
             } else if (k.startsWith('ranch_')) {
                 (cfg.automation as any)[k] = normalizeRanchSetting(k, v);
             } else if (k.startsWith('restaurant_')) {
-                (cfg.automation as any)[k] = normalizeRestaurantSetting(k, v);
+                (cfg.automation as any)[k] = require('../../config/restaurant-policy').normalizeOption(k, v, (cfg.automation as any)[k]);
             } else if (k === 'fertilizer_smart_seconds') {
                 cfg.automation.fertilizer_smart_seconds = Math.max(30, Math.min(3600, Number(v) || 300));
             } else if (k === 'rare_shop_execute_time') {

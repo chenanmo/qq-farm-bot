@@ -95,6 +95,58 @@ export interface AutomationConfig extends RanchAutomationConfig {
   skip_own_weed_bug: boolean;
   skip_auto_social_cleanup: boolean;
   show_manual_fertilizer: boolean;
+  /** QQ 餐厅日常自动化：总开关默认关闭 */
+  restaurant_auto_enabled: boolean;
+  restaurant_auto_task: boolean;
+  restaurant_auto_activity_claim: boolean;
+  restaurant_auto_mall_free: boolean;
+  restaurant_auto_mall_daily_welfare: boolean;
+  restaurant_auto_mall_opening_share: boolean;
+  restaurant_auto_clean_trash: boolean;
+  restaurant_auto_clean_social_items: boolean;
+  restaurant_auto_use_items: boolean;
+  restaurant_auto_use_decor: boolean;
+  restaurant_auto_buy_takeout: boolean;
+  restaurant_auto_buy_takeout_count: number;
+  restaurant_auto_study: boolean;
+  restaurant_auto_recall_study: boolean;
+  restaurant_auto_research_recipe: boolean;
+  restaurant_auto_select_dish: boolean;
+  restaurant_auto_hire: boolean;
+  restaurant_auto_restock: boolean;
+  restaurant_auto_claim_reward: boolean;
+  restaurant_auto_patrol: boolean;
+  restaurant_auto_mooch: boolean;
+  restaurant_auto_place_items: boolean;
+  restaurant_auto_buy_takeout_voucher: boolean;
+  restaurant_auto_buy_takeout_voucher_count: number;
+  restaurant_auto_buy_takeout_diamond: boolean;
+  restaurant_auto_buy_takeout_diamond_count: number;
+  restaurant_auto_buy_takeout_limited_voucher: boolean;
+  restaurant_auto_buy_takeout_limited_diamond: boolean;
+  restaurant_auto_buy_takeout_limited_diamond_count: number;
+  restaurant_interval_minutes: number;
+  restaurant_coin_reserve: number;
+  restaurant_daily_coin_limit: number;
+  restaurant_hire_hours: number;
+  restaurant_hire_limit: number;
+  restaurant_hire_roles: number[];
+  restaurant_friend_gids: string[];
+  restaurant_friend_blacklist: string[];
+  restaurant_quiet_enabled: boolean;
+  restaurant_quiet_start: string;
+  restaurant_quiet_end: string;
+  restaurant_study_limit: number;
+  restaurant_restock_threshold: number;
+  restaurant_restock_count: number;
+  restaurant_dish_strategy: 'level' | 'exp' | 'profit' | 'preferred';
+  restaurant_main_dish: number;
+  restaurant_side_dish: number;
+  restaurant_fallback_strategy: 'none' | 'level' | 'exp' | 'profit';
+  restaurant_inventory_first: boolean;
+  restaurant_allow_stock_loss: boolean;
+  restaurant_decor_budget: number;
+  restaurant_auto_reveal_hint: boolean;
 }
 
 export interface IntervalConfig {

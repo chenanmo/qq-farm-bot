@@ -4,7 +4,6 @@ export {};
 const sharedState = require('./shared-state');
 const { assertEmailClaimHour } = require('../../utils/hour-of-day');
 const { normalizeRanchSetting, migrateRanchMarketAutomation } = require('../../config/ranch-automation');
-const { normalizeRestaurantSetting } = require('../../config/restaurant-automation');
 const { readKnownFriendGidsCache, writeKnownFriendGidsCache } = require('./gid-cache');
 
 const {
@@ -156,7 +155,7 @@ function applyConfigSnapshot(snapshot: Record<string, any> | undefined, options:
             } else if (k.startsWith('ranch_')) {
                 (next.automation as any)[k] = normalizeRanchSetting(k, v);
             } else if (k.startsWith('restaurant_')) {
-                (next.automation as any)[k] = normalizeRestaurantSetting(k, v);
+                (next.automation as any)[k] = require('../../config/restaurant-policy').normalizeOption(k, v, (next.automation as any)[k]);
             } else if (k === 'fertilizer_smart_seconds') {
                 (next.automation as any)[k] = Math.max(30, Math.min(3600, Number(v) || 300));
             } else if (k === 'rare_shop_execute_time') {
