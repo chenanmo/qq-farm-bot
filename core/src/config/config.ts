@@ -1,18 +1,4 @@
 export {};
-const fs = require('node:fs');
-const path = require('node:path');
-
-function readConfiguredPort(): number {
-    try {
-        const envPath = path.resolve(__dirname, '../../../.env');
-        const content = fs.readFileSync(envPath, 'utf8');
-        const match = content.match(/^\s*(?:export\s+)?PORT\s*=\s*['"]?([^\s'"#]+)['"]?\s*(?:#.*)?$/m);
-        const port = Number(match?.[1]);
-        return Number.isInteger(port) && port > 0 && port <= 65535 ? port : 0;
-    } catch {
-        return 0;
-    }
-}
 interface DeviceInfo {
     os: string;
     clientVersion: string;
@@ -30,6 +16,12 @@ interface DevicePreset {
     deviceInfo: DeviceInfo;
 }
 
+interface AutoCodeRefreshConfig {
+    /** 掉线重登：账号掉线后等待一段时间自动续期并重登。 */
+    offlineEnabled: boolean;
+    offlineDelaySeconds: number;
+}
+
 interface SystemConfig {
     serverUrl: string;
     clientVersion: string;
@@ -40,6 +32,8 @@ interface SystemConfig {
     os: string;
     timeZone: string;
     deviceInfo: DeviceInfo;
+    autoCodeRefresh?: AutoCodeRefreshConfig;
+    autoStartAccounts?: boolean;
 }
 
 interface RuntimeConfig extends SystemConfig {
@@ -57,12 +51,14 @@ interface RuntimeConfig extends SystemConfig {
 // ============ 设备预设 ============
 
 // clientVersion 由 CONFIG.clientVersion 动态获取，不写死在预设中
-// 2026-12-25: 官方 QQ/微信小程序更新到 1.18.3.29_20261223（两端 12-24 抓包确认，miniapp 配置 version=1.18.3.29 / proto=20261223）。
-// 2026-12-28: 微信小程序更新到 1.19.0.8_20261228（12-29 凌晨抓包 Heartbeat/PlayerLogin 确认，proto=20261228）；QQ 端尚未见到对应抓包，保持旧值。
-const DEFAULT_CLIENT_VERSION = '1.18.3.29_20261223';
-const DEFAULT_CLIENT_VERSION_UPDATED_AT = 1798009200000;
+// Verified in the official QQ PlayerLogin and Handshake from the 2026-11-27/28 capture (session-1795793391966).
+// 2026-12-29: QQ 官方包 config.version=1.19.0.8 + proto=20261228（assets/resources/import/27/...json）。
+// 与上一版 1.19.0.2 + 20261228 → 1.19.0.2_20261228 的抓包规则一致。
+const DEFAULT_CLIENT_VERSION = '1.19.0.8_20261228';
+const DEFAULT_CLIENT_VERSION_UPDATED_AT = 1798516773137;
+// 2026-12-29: 微信第 102 包与 QQ 1.19.0.8_20261228 同步。
 const DEFAULT_WX_CLIENT_VERSION = '1.19.0.8_20261228';
-const DEFAULT_WX_CLIENT_VERSION_UPDATED_AT = 1798474740000;
+const DEFAULT_WX_CLIENT_VERSION_UPDATED_AT = 1798516773137;
 const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
 
 function resolveClientVersion(savedVersion: unknown, savedUpdatedAt: unknown, platform = 'qq'): { clientVersion: string; clientVersionUpdatedAt: number } {
@@ -215,9 +211,29 @@ const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
     os: DEFAULT_DEVICE_INFO.os,
     timeZone: DEFAULT_TIME_ZONE,
     deviceInfo: { ...DEFAULT_DEVICE_INFO },
+    autoCodeRefresh: { offlineEnabled: true, offlineDelaySeconds: 60 },
+    autoStartAccounts: true,
 };
 
+/**
+ * 账号在线配置归一化：掉线等待 1~86400 秒。
+ *
+ * 掉线重登默认开启：它只在账号已经掉线后动作，是把账号拉回来的自愈通道，
+ * 不是常规运行策略。老配置里没有这个字段时按开启处理，只有明确保存过
+ * false（用户在面板上关过）才保持关闭。
+ */
+function normalizeAutoCodeRefresh(input: unknown): AutoCodeRefreshConfig {
+    const src: any = (input && typeof input === 'object') ? input : {};
+    const delay = Number(src.offlineDelaySeconds);
+    const hasFlag = src.offlineEnabled !== undefined && src.offlineEnabled !== null;
+    return {
+        offlineEnabled: hasFlag ? src.offlineEnabled === true : true,
+        offlineDelaySeconds: Number.isFinite(delay) ? Math.max(1, Math.min(86400, Math.round(delay))) : 60,
+    };
+}
+
 const CONFIG: RuntimeConfig = {
+    autoCodeRefresh: { ...DEFAULT_SYSTEM_CONFIG.autoCodeRefresh },
     serverUrl: DEFAULT_SYSTEM_CONFIG.serverUrl,
     clientVersion: DEFAULT_CLIENT_VERSION,
     clientVersionUpdatedAt: DEFAULT_CLIENT_VERSION_UPDATED_AT,
@@ -234,7 +250,7 @@ const CONFIG: RuntimeConfig = {
     farmCheckIntervalMax: 5000,
     friendCheckIntervalMin: 12000,
     friendCheckIntervalMax: 15000,
-    adminPort: Number(process.env.ADMIN_PORT || process.env.FARM_PORT || process.env.PORT || readConfiguredPort() || 3008),
+    adminPort: Number(process.env.ADMIN_PORT),
     adminPassword: process.env.ADMIN_PASSWORD,
 };
 
@@ -281,6 +297,12 @@ function updateRuntimeConfig(newConfig: Partial<SystemConfig>): void {
     if (newConfig.timeZone !== undefined) {
         CONFIG.timeZone = normalizeTimeZone(newConfig.timeZone);
     }
+    if (newConfig.autoCodeRefresh) {
+        CONFIG.autoCodeRefresh = normalizeAutoCodeRefresh(newConfig.autoCodeRefresh);
+    }
+    if (newConfig.autoStartAccounts !== undefined) {
+        CONFIG.autoStartAccounts = newConfig.autoStartAccounts === true;
+    }
     if (newConfig.deviceInfo) {
         CONFIG.deviceInfo = normalizeDeviceInfo(newConfig.deviceInfo);
         // 同步 os 与 clientVersion 到顶层
@@ -300,11 +322,17 @@ function getRuntimeConfig(): SystemConfig {
         os: CONFIG.os,
         timeZone: CONFIG.timeZone,
         deviceInfo: { ...CONFIG.deviceInfo },
+        autoCodeRefresh: { ...CONFIG.autoCodeRefresh },
+        autoStartAccounts: CONFIG.autoStartAccounts !== false,
     };
 }
 
 function getDefaultSystemConfig(): SystemConfig {
-    return { ...DEFAULT_SYSTEM_CONFIG, deviceInfo: { ...DEFAULT_DEVICE_INFO } };
+    return {
+        ...DEFAULT_SYSTEM_CONFIG,
+        deviceInfo: { ...DEFAULT_DEVICE_INFO },
+        autoCodeRefresh: { ...DEFAULT_SYSTEM_CONFIG.autoCodeRefresh },
+    };
 }
 
 function getDevicePresets(): DevicePreset[] {
@@ -349,5 +377,7 @@ module.exports = {
     normalizeTimeZone,
     resolveClientVersion,
     resolveClientVersionUpdatedAt,
+    normalizeAutoCodeRefresh,
+    DEFAULT_AUTO_CODE_REFRESH: DEFAULT_SYSTEM_CONFIG.autoCodeRefresh,
     DEVICE_PRESETS,
 };

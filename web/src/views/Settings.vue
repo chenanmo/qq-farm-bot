@@ -16,8 +16,8 @@ import AutomationSettingsForm from '@/components/settings/AutomationSettingsForm
 import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
 import ReleaseRollbackPanel from '@/components/settings/ReleaseRollbackPanel.vue'
-import GameResourceSyncPanel from '@/components/settings/GameResourceSyncPanel.vue'
 import GiftCodeRedeemCard from '@/components/settings/GiftCodeRedeemCard.vue'
+import GameResourceSyncPanel from '@/components/settings/GameResourceSyncPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSelect from '@/components/ui/BaseSelect.vue'
@@ -42,6 +42,7 @@ const fertilizerLandTypeOptions = [
 const router = useRouter()
 const route = useRoute()
 const inRanch = computed(() => route.meta.gameSpace === 'ranch')
+const inRestaurant = computed(() => route.meta.gameSpace === 'restaurant')
 const accountStore = useAccountStore()
 const userStore = useUserStore()
 const settingStore = useSettingStore()
@@ -54,11 +55,15 @@ const storedTab = localStorage.getItem('settings-active-tab')
 const settingsTabKeys: SettingsTab[] = ['account', 'strategy', 'automation', 'system']
 // 牧场的自动化与养殖策略已移到「牧场策略」页，设置页只保留账号与系统。
 const ranchTabKeys: SettingsTab[] = ['account', 'system']
+// 餐厅设置只显示策略设置与系统设置；自动化操作和开关放在策略设置里。
+const restaurantTabKeys: SettingsTab[] = ['strategy', 'system']
 const queryTab = String(route.query.tab || '')
 const storedInitialTab = settingsTabKeys.includes(queryTab as SettingsTab)
   ? queryTab as SettingsTab
   : storedTab === 'user' ? 'system' : (storedTab as SettingsTab) || 'account'
-const initialTab = inRanch.value && !ranchTabKeys.includes(storedInitialTab) ? 'account' : storedInitialTab
+const initialTab = inRestaurant.value
+  ? (restaurantTabKeys.includes(storedInitialTab) ? storedInitialTab : 'strategy')
+  : inRanch.value && !ranchTabKeys.includes(storedInitialTab) ? 'account' : storedInitialTab
 const activeTab = ref<SettingsTab>(initialTab)
 
 watch(activeTab, (newTab) => {
@@ -85,7 +90,9 @@ const tabs = [
   { key: 'system', label: '系统设置', icon: 'i-carbon-settings' },
 ] as const
 
-const visibleTabs = computed(() => inRanch.value ? tabs.filter(tab => ranchTabKeys.includes(tab.key)) : tabs)
+const visibleTabs = computed(() => inRestaurant.value
+  ? tabs.filter(tab => restaurantTabKeys.includes(tab.key))
+  : inRanch.value ? tabs.filter(tab => ranchTabKeys.includes(tab.key)) : tabs)
 
 function setActiveTab(value: string) {
   if (tabs.some(tab => tab.key === value))
@@ -825,7 +832,7 @@ function syncLocalStrategySettings() {
 }
 
 async function loadStrategyData(accountId = currentAccountId.value) {
-  if (!accountId)
+  if (!accountId || (inRestaurant.value && activeTab.value === 'strategy'))
     return
   const requestRevision = ++strategyLoadRevision
   const loaded = await settingStore.fetchSettings(accountId)
@@ -913,7 +920,7 @@ watch(() => [
   runtimeStatus.value?.connection?.connected,
   currentAccountId.value,
 ] as const, ([statusAccountId, connected, accountId]) => {
-  if (!connected || !accountId || String(statusAccountId || '') !== String(accountId))
+  if (inRestaurant.value || !connected || !accountId || String(statusAccountId || '') !== String(accountId))
     return
   fetchSeedOptions(accountId)
   if (localStrategySettings.value.plantingStrategy === 'bag_priority')
@@ -1163,7 +1170,8 @@ async function saveAutomationSettings() {
   automationSaving.value = true
   try {
     const source = localAutomationSettings.value
-    const automation = Object.fromEntries(Object.entries(source.automation).filter(([key]) => key.startsWith('ranch_') === inRanch.value))
+    const automation = Object.fromEntries(Object.entries(source.automation)
+      .filter(([key]) => !key.startsWith('restaurant_') && key.startsWith('ranch_') === inRanch.value))
     const payload = inRanch.value ? { automation } : { ...JSON.parse(JSON.stringify(source)), automation }
     if (!inRanch.value)
       payload.automation.fertilizer_land_types = normalizeFertilizerLandTypes(payload.automation.fertilizer_land_types)
@@ -2169,8 +2177,13 @@ onBeforeUnmount(() => {
           />
         </div>
 
+        <!-- 餐厅策略设置：自动化开关、手动操作与自动化日志 -->
+        <div v-else-if="activeTab === 'strategy' && inRestaurant" class="space-y-4">
+          <RestaurantStrategyPanel />
+        </div>
+
         <!-- 策略设置 -->
-        <div v-else-if="activeTab === 'strategy' && !inRanch" class="space-y-4">
+        <div v-else-if="activeTab === 'strategy' && !inRanch && !inRestaurant" class="space-y-4">
           <div class="flex items-center justify-between">
             <h3 class="flex items-center gap-2 text-lg text-gray-900 font-bold dark:text-gray-100">
               <div class="i-fas-cog text-lg" />

@@ -43,10 +43,6 @@ function createQingMeiActivityService(deps: any) {
     const QINGMEI_SHARE_SCENE = 216;
     const QINGMEI_SHARED_SETTLEMENT_MODE = 2;
     const QINGMEI_DAILY_ALREADY_CLAIMED_CODE = 1034014;
-    const QINGMEI_DAILY_QUERY_INVALID_CODE = 1034004;
-    /** 日种子活动查询失败后的负缓存：避免每次快照都发一次注定 1034004 的请求。 */
-    const DAILY_SEED_PROBE_BACKOFF_MS = 10 * 60 * 1000;
-    let dailySeedProbeRetryAt = 0;
 
     // 服务端 2026-12-18 抓包确认：领取成功/重复领取（1034014）都代表今日已领取，
     // 但部分账号再次查询日种子活动时 claimed 仍为 false。这里按账号 + 当天记住已领取，
@@ -103,14 +99,30 @@ function createQingMeiActivityService(deps: any) {
         });
     }
 
-    // 每日种子领取状态挂在日种子活动 2026121701 的 data.qingmei_daily_seed.claimed，
+    // 每日种子领取状态挂在日种子活动 2026121701 的 qingmei_daily_seed.claimed，
     // 不能拿主活动 2026121702 的 activity.field_22 判断（该字段不是今日领取标记，
     // 会导致未领取账号也一直显示“已领取”、按钮不可点）。
-    async function queryQingMeiDailySeedReply(): Promise<any> {
-        return operateQingMei(types.QueryActivityRequest, {
-            activity_id: QINGMEI_DAILY_ACTIVITY_ID,
-            operate_type: QUERY_QINGMEI_OPERATE_TYPE,
-        }, [QINGMEI_DAILY_QUERY_INVALID_CODE]);
+    // 2026-12-19 在线账号只读取证：GetGroup(2026121700) 的 children 中 2026121701
+    // 下发 qingmei_daily_seed（field 103），2026121702 下发 qingmei_brew；
+    // 不再对日种子活动发未经证实的 Operate(type=7) 查询（服务端回 1034004 活动参数错误）。
+    async function queryQingMeiGroupReply(): Promise<any> {
+        const body = Buffer.from(types.GetGroupRequest.encode(types.GetGroupRequest.create({
+            group_id: QINGMEI_GROUP_ACTIVITY_ID,
+        })).finish());
+        const { body: replyBody } = await sendMsgAsync(
+            'gamepb.activitypb.ActivityService',
+            'GetGroup',
+            body,
+        );
+        return types.GetGroupReply.decode(replyBody);
+    }
+
+    function qingMeiDailySeedFromGroup(groupReply: any): any | null {
+        const children = Array.isArray(groupReply?.group?.children) ? groupReply.group.children : [];
+        const daily = children.find((child: any) => (
+            int64String(child?.activity?.activity_id) === QINGMEI_DAILY_ACTIVITY_ID
+        ));
+        return daily?.qingmei_daily_seed || null;
     }
 
     function qingMeiIngredients(bagReply: any): any[] {
@@ -210,16 +222,12 @@ function createQingMeiActivityService(deps: any) {
 
         const reply = await queryQingMeiReply();
         let dailySeed = reply?.data?.qingmei_daily_seed || null;
-        if (!dailySeed && !isSeedClaimedToday() && Date.now() >= dailySeedProbeRetryAt) {
+        if (!dailySeed) {
             try {
-                const dailyReply = await queryQingMeiDailySeedReply();
-                dailySeed = dailyReply?.data?.qingmei_daily_seed || null;
-                dailySeedProbeRetryAt = dailySeed ? 0 : Date.now() + DAILY_SEED_PROBE_BACKOFF_MS;
+                const groupReply = await queryQingMeiGroupReply();
+                dailySeed = qingMeiDailySeedFromGroup(groupReply);
             } catch {
-                // 日种子查询失败时按未领取展示；手动点击仍由服务端 1034014 兜底校验。
-                // 该查询在实网通常返回 1034004（已通过 expectedErrorCodes 不刷 warn），
-                // 做 10 分钟负缓存，避免自动化每个 snapshot 都白打一次。
-                dailySeedProbeRetryAt = Date.now() + DAILY_SEED_PROBE_BACKOFF_MS;
+                // GetGroup 失败时按未领取展示；手动点击仍由服务端 1034014 兜底校验。
             }
         }
         let ingredients: any[] | null = null;

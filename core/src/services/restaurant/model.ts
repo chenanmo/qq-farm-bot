@@ -54,6 +54,8 @@ const ITEM_ICONS: Record<string, string> = {
     '1104': '/restaurant-assets/items/1104.png',
     '6020': '/restaurant-assets/items/6020.png',
     '80041': '/restaurant-assets/items/80041.png',
+    '390001': '/restaurant-assets/items/390001.png',
+    '390004': '/restaurant-assets/items/390004.png',
 };
 
 function cuisineName(id: number): string {
@@ -134,13 +136,26 @@ function staffStateName(state: number): string {
     return STAFF_STATE_NAMES[num(state)] || `状态 ${num(state) || '未知'}`;
 }
 
+// 官方 RSTRestaurantWaiter/Cook/Guard 配置里系统员工 avatar_id 为 101~117，
+// avatar_url 为空；面板使用官方 NPC 卡通头像兜底，真实玩家仍优先走 avatar_url。
+function npcAvatar(avatarId: number, cfgId: number = 0, name: string = ''): string {
+    let seed = avatarId > 0 ? avatarId - 101 : Math.max(0, cfgId - 1);
+    if (avatarId <= 0 && cfgId <= 1 && name) {
+        seed = Array.from(name).reduce((sum, ch) => sum + ch.codePointAt(0)!, 0);
+    }
+    const index = ((seed % 6) + 6) % 6 + 1;
+    return `/restaurant-assets/avatars/npc-${index}.png`;
+}
+
 function mapPerson(p: any): any {
     if (!p) return null;
+    const avatarId = num(p.avatar_id);
     return {
         uid: str(p.gid),
         name: str(p.name),
         avatar: str(p.avatar_url),
-        avatarId: num(p.avatar_id),
+        avatarId,
+        npcAvatar: npcAvatar(avatarId),
         quality: 0,
         source: num(p.source),
         characterId: num(p.character_id),
@@ -172,11 +187,12 @@ function mapEmployee(e: any): any {
     if (!hasOwn('staff_id') && (hasOwn('employment_id') || hasOwn('shop') || hasOwn('expect_wage'))) return mapEmployment(e);
     const expireAt = num(e.end_at);
     const person = mapPerson(e.profile);
+    if (person && !person.avatar && !person.avatarId) person.npcAvatar = npcAvatar(0, num(e.cfg_id), person.name);
     return {
         id: num(e.staff_id) || num(e.employment_id),
         person,
         name: person?.name || `员工 ${num(e.cfg_id) || num(e.staff_id) || ''}`.trim(),
-        avatar: person?.avatar || '',
+        avatar: person?.avatar || person?.npcAvatar || '',
         role: num(e.job),
         roleName: roleName(e.job),
         expireAt,
@@ -187,6 +203,7 @@ function mapEmployee(e: any): any {
         instanceId: str(e.staff_id),
         employmentId: str(e.employment_id),
         canChangeJob: !!e.can_change_job,
+        trustChecks: (e.trust_checks || []).map(num),
         buffs: mapBuffs(e.buffs),
         quality: 0,
         sourceName: person ? sourceName(person.source) : '',
@@ -202,7 +219,7 @@ function mapEmployment(e: any): any {
         employmentId: str(e.employment_id),
         person,
         name: person?.name || '员工',
-        avatar: person?.avatar || '',
+        avatar: person?.avatar || person?.npcAvatar || '',
         shop: mapRestaurantBrief(e.shop),
         shopName: str(e.shop?.name),
         role: num(e.job),
@@ -223,6 +240,7 @@ function mapEmployment(e: any): any {
         status: num(e.status),
         workSec: num(e.work_sec),
         reason: num(e.reason),
+        trustChecks: (e.trust_checks || []).map(num),
     };
 }
 
@@ -239,8 +257,10 @@ function mapDishSlot(s: any, kindHint: number, unlockLevel: number = 0): any {
         kindName: kind === 1 ? '主菜' : '配餐',
         dishId,
         dishName: dish?.name || '未上架',
+        dishLevel: dish?.level || 0,
         dishIcon: dish?.icon || '',
         stock: num(s.remaining),
+        stockKnown: s.remaining != null && Number.isSafeInteger(Number(s.remaining)) && Number(s.remaining) >= 0,
         maxStock: num(s.capacity),
     };
 }
@@ -269,9 +289,11 @@ function mapOrder(o: any): any {
         clientOrderId: num(o.client_order_id),
         mainDishId: num(o.main_dish_id),
         mainDishName: main.name,
+        mainDishLevel: main.level,
         mainDishIcon: main.icon,
         sideDishId: num(o.side_dish_id),
         sideDishName: side.name,
+        sideDishLevel: side.level,
         sideDishIcon: side.icon,
         startMs: num(o.created_at_ms),
         endMs,
@@ -357,10 +379,27 @@ function mapRecipeProgress(rp: any): any {
 
 function mapRecipeOverview(reply: any): any {
     const rawMap = reply?.recipes || {};
-    const recipes = Object.keys(rawMap).map((key: string) => {
+    const mapped = new Map<number, any>();
+    const conflicts = new Set<number>();
+    for (const key of Object.keys(rawMap)) {
         const value = rawMap[key];
-        return mapRecipeProgress(value && value.dish_id !== undefined ? value : { dish_id: key, ...value });
-    }).filter(Boolean);
+        if (!value) continue;
+        // protobufjs uses 8-byte strings for int64 map keys. An inherited zero is not an explicit ID.
+        const id = /^[1-9]\d*$/.test(key) ? Number(key)
+            : key.length === 8 ? Number(require('protobufjs').util.longFromHash(key, false).toString()) : NaN;
+        if (!Number.isSafeInteger(id) || id <= 0 || mapped.has(id) ||
+            (Object.hasOwn(value, 'dish_id') && num(value.dish_id) !== id)) {
+            conflicts.add(id);
+            conflicts.add(num(value.dish_id));
+            continue;
+        }
+        const recipe = mapRecipeProgress({ ...value, dish_id: id });
+        if (!Object.hasOwn(value, 'recipe_state') || !Number.isInteger(value.recipe_state))
+            recipe.notMastered = false;
+        mapped.set(id, recipe);
+    }
+    for (const id of conflicts) mapped.delete(id);
+    const recipes = Array.from(mapped.values());
     return {
         cuisineId: num(reply?.cuisine_id),
         cuisineChangesUsed: num(reply?.cuisine_changes_used),
@@ -391,6 +430,7 @@ function mapLayout(layout: any): any {
                 instanceId: num(f.instance_id),
                 furnitureCfgId: itemId,
                 itemId,
+                baseId: furnitureInfo(itemId).baseId,
                 skinId,
                 level: num(f.level),
                 pos: {
@@ -433,6 +473,7 @@ function mapHireOption(o: any): any {
         optionId: num(o.tier_id),
         cost: num(o.wage),
         wage: num(o.wage),
+        wagePresent: Object.hasOwn(o, 'wage') && /^\d+$/.test(String(o.wage)),
         durationSec,
         durationName: durationSec === 21600 ? '6 小时' : durationSec === 43200 ? '12 小时' : durationSec === 86400 ? '24 小时' : `${Math.round(durationSec / 3600)} 小时`,
     };
@@ -456,6 +497,7 @@ function mapRestaurantBrief(r: any): any {
 
 function mapCandidate(c: any): any {
     const person = mapPerson(c.target);
+    if (person && !person.avatar && !person.avatarId) person.npcAvatar = npcAvatar(0, num(c.cfg_id), person.name);
     const state = num(c.state);
     const workingJob = num(c.working_job);
     const job = workingJob ? { role: workingJob, roleName: roleName(workingJob), specialty: mapBuffs(c.buffs).map((b: any) => b.name).join('、') } : null;
@@ -473,7 +515,7 @@ function mapCandidate(c: any): any {
         availableUntilMs: tsMs(c.end_at),
         person,
         name: person?.name || (num(c.cfg_id) ? `员工 ${num(c.cfg_id)}` : '候选人'),
-        avatar: person?.avatar || '',
+        avatar: person?.avatar || person?.npcAvatar || '',
         host: mapRestaurantBrief(c.shop),
         restaurant,
         employerShop,
@@ -559,15 +601,22 @@ function mapTasks(root: any): any[] {
     });
 }
 
-function mapBag(reply: any, bagType = 3): any {
+function mapBag(reply: any, bagType = 3, amounts?: Map<number, number>): any {
     const physical = Array.isArray(reply?.physical_items) ? reply.physical_items : [];
     const virtual = Array.isArray(reply?.virtual_items) ? reply.virtual_items : [];
     const mapItem = (x: any) => {
         const id = num(x.id ?? x.item_id);
+        const meta = ITEMS[String(id)] || {};
         return {
             itemId: id,
+            uid: str(x.uid),
             name: itemName(id),
             count: num(x.count),
+            realCount: amounts && amounts.has(id) ? amounts.get(id) : num(x.count),
+            locked: !!(x.locked || x.is_locked),
+            desc: str(meta.desc),
+            effectDesc: str(meta.effectDesc),
+            canUse: num(meta.canUse) === 1,
             icon: itemIcon(id),
             tabId: num(x.tab_id),
         };
@@ -630,7 +679,7 @@ function mapMallProfiles(reply: any): any[] {
     return tabs.length ? tabs : defaultRestaurantMallTabs();
 }
 
-function mapMallProduct(g: any, fallbackSlot: number = 0): any {
+function mapMallProduct(g: any, fallbackSlot: number = 0, balances: Map<number, number> | null = null): any {
     const productId = num(g?.goods_id ?? g?.id);
     const rewards = mapItemChanges(Array.isArray(g?.reward_items) ? g.reward_items : (Array.isArray(g?.items) ? g.items : []));
     const priceItem = g?.price || {};
@@ -645,7 +694,9 @@ function mapMallProduct(g: any, fallbackSlot: number = 0): any {
     const discountStartMs = tsMs(g?.promotion_start_time ?? g?.discount_start_time);
     const discountEndMs = tsMs(g?.promotion_end_time ?? g?.discount_end_time);
     const saleEndMs = tsMs(g?.discount_end_time ?? g?.end_time);
-    const hasDiscount = discountPrice > 0 && (discountEndMs > 0 || discountStartMs > 0) && (!discountEndMs || discountEndMs > Date.now());
+    const now = Date.now();
+    const hasDiscount = discountPrice > 0 && (discountEndMs > 0 || discountStartMs > 0) &&
+        discountStartMs <= now && (!discountEndMs || now < discountEndMs);
     const priceCount = isFree ? 0 : (hasDiscount ? discountPrice : unitPrice);
     const shareRaw = g?.share || null;
     const share = shareRaw ? {
@@ -658,12 +709,19 @@ function mapMallProduct(g: any, fallbackSlot: number = 0): any {
     const isOwned = !!g?.is_owned;
     const adOnly = !!g?.ad_only;
     const isAvailable = !!g?.is_available;
+    const hasRestriction = limitType > 0 || limitMax > 0;
     let unavailableReason = '';
-    if (!isAvailable) unavailableReason = '暂不可购买';
+    if (remaining !== null && remaining <= 0) unavailableReason = '已达限购';
     else if (isOwned) unavailableReason = '已拥有';
-    else if (adOnly) unavailableReason = '需通过广告获取';
     else if (share?.shareOnly && share.status !== 2) unavailableReason = '需先分享';
-    else if (remaining !== null && remaining <= 0) unavailableReason = '已达限购';
+    else if (adOnly) unavailableReason = '需通过广告获取';
+    else if (!isFree && balances && priceCount > 0) {
+        // 货币余额取自仓库资产快照；面板的货币余额同源，仓库里没有该货币即视为余额为 0。
+        const balance = num(balances.get(currencyId));
+        if (balance < priceCount) unavailableReason = '余额不足';
+    }
+    // 不限购商品的 wire 会省略 field 8（is_available_purchase），解码默认 false 不能当作不可购买。
+    if (!unavailableReason && !isAvailable && hasRestriction) unavailableReason = '暂不可购买';
     const canBuy = !unavailableReason && (isFree || priceCount >= 0);
     const discountText = str(g?.discount_text) || (hasDiscount && unitPrice > discountPrice && unitPrice > 0
         ? `${(discountPrice / unitPrice * 10).toFixed(1)}折` : '');
@@ -713,14 +771,17 @@ function mapMallProduct(g: any, fallbackSlot: number = 0): any {
         available: canBuy,
         canBuy,
         unavailableReason,
+        // 附加信息：当前货币余额与余额是否被仓库快照收录（不影响可购买判定）。
+        balance: balances ? num(balances.get(currencyId)) : null,
+        balanceKnown: !!balances && balances.has(currencyId),
     };
 }
 
-function mapMallList(reply: any, fallbackSlot: number = 0): any {
+function mapMallList(reply: any, fallbackSlot: number = 0, balances: Map<number, number> | null = null): any {
     const raw = Array.isArray(reply?.goods_list) ? reply.goods_list : (Array.isArray(reply?.products) ? reply.products : []);
     const refreshSec = num(reply?.refresh_time ?? reply?.refresh_countdown);
     return {
-        products: raw.map((g: any) => mapMallProduct(g, fallbackSlot)).filter((p: any) => p.productId > 0),
+        products: raw.map((g: any) => mapMallProduct(g, fallbackSlot, balances)).filter((p: any) => p.productId > 0),
         refreshSec,
         refreshAtMs: refreshSec > 0 ? Date.now() + (refreshSec + 2) * 1000 : 0,
     };
@@ -738,6 +799,7 @@ function mapStudyCandidate(c: any): any {
         recipeId: dishId,
         dishId,
         dish,
+        level: dish.level,
         totalProficiency: num(c.total_proficiency),
         proficiencyCap,
         expectedProficiency,
@@ -762,7 +824,7 @@ function mapStudyDispatch(d: any, friends: any[] = []): any {
     const pending = num(d.pending_proficiency);
     const gained = num(d.gained_proficiency);
     return {
-        dispatchId: num(d.dispatch_id),
+        dispatchId: Number.isSafeInteger(num(d.dispatch_id)) ? num(d.dispatch_id) : str(d.dispatch_id),
         status,
         statusName: STUDY_STATUS_NAMES[status] || `状态 ${status || '未知'}`,
         endReason: num(d.end_reason),
@@ -802,9 +864,10 @@ function mapHostLearners(reply: any): any[] {
         return {
             gid: person?.uid || '',
             name: person?.name || '好友',
-            avatar: person?.avatar || '',
+            avatar: person?.avatar || person?.npcAvatar || '',
             dishId,
             dishName: dish.name,
+            dishLevel: dish.level,
             learnedSec: num(l.learned_sec),
             planStudySec: num(l.plan_study_sec),
             expectedProficiency: num(l.expected_proficiency),
@@ -859,6 +922,7 @@ function mapFurnitureItem(goods: any, reply: any, isSkin: boolean): any {
         itemCount: num(goods?.item_count),
         unlocked: !!goods?.unlocked,
         furnitureCfgId: itemId,
+        baseId: furniture.baseId,
         category: furniture.category,
         name: furniture.name,
         furnitureType: furniture.type,
@@ -995,10 +1059,11 @@ function mapLearners(list: any): any[] {
         return {
             gid: person?.uid || '',
             name: person?.name || '好友',
-            avatar: person?.avatar || '',
+            avatar: person?.avatar || person?.npcAvatar || '',
             dispatchId: num(l.dispatch_id),
             dishId,
             dishName: dish.name,
+            dishLevel: dish.level,
             learnedSec: num(l.learned_sec),
             planStudySec: num(l.plan_study_sec),
             protectionEndAt: num(l.protection_end_at),
@@ -1070,6 +1135,26 @@ function mapVisitor(view: any): any {
     };
 }
 
+function mapTrustCheck(c: any): any {
+    if (!c) return null;
+    return {
+        checkId: str(c.check_id),
+        startedAt: num(c.started_at),
+        deadlineAt: num(c.deadline_at),
+        deadlineMs: tsMs(c.deadline_at),
+        senderOption: num(c.sender_option),
+        receiverOption: num(c.receiver_option),
+        byTimeout: !!c.by_timeout,
+        nextAction: num(c.next_action),
+        hasUnreadResult: !!c.has_unread_result,
+        costItem: c.cost_item ? mapItemChanges([c.cost_item])[0] : null,
+        outcomes: (c.outcomes || []).map((o: any) => ({
+            senderOption: num(o.sender_option),
+            receiverOption: num(o.receiver_option),
+        })),
+    };
+}
+
 function mapEmploymentRecords(reply: any): any[] {
     return (reply?.records || []).map((r: any) => {
         const person = mapPerson(r.profile);
@@ -1077,6 +1162,7 @@ function mapEmploymentRecords(reply: any): any[] {
             employmentId: str(r.employment_id),
             person,
             name: person?.name || '员工',
+            avatar: person?.avatar || person?.npcAvatar || '',
             role: num(r.job),
             job: num(r.job),
             roleName: roleName(r.job),
@@ -1248,7 +1334,7 @@ module.exports = {
     mapHireOption, mapRestaurantBrief, mapCandidate, mapItemChanges, mapFriends, mapTask, mapTasks, mapBag,
     mapStudyCandidate, mapStudyCandidates, mapStudyDispatch, mapHostLearners, mapHostTuition,
     mapFurnitureItem, mapBuildInventory, mapFurnitureLimits, mapDecorChange, mapLayoutPreview, mapTrash, mapSocial,
-    mapLearners, mapVisitor, mapRestaurant, mapEmploymentRecords,
+    mapLearners, mapVisitor, mapRestaurant, mapEmploymentRecords, mapTrustCheck,
     MALL_SLOT_NAMES, defaultRestaurantMallTabs, mapMallProfiles, mapMallProduct, mapMallList,
     mapRestaurantActivities, mapOpeningActivity, mapBattlePassActivity,
 };

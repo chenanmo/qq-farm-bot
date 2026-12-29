@@ -14,9 +14,12 @@ test('QQ and WeChat versions can be configured independently', () => {
     try {
         CONFIG.clientVersion = '';
         CONFIG.wxClientVersion = '';
-        assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.18.3.29_20261223');
-        CONFIG.platform = 'qq';
-        assert.equal(getClientVersion(), DEFAULT_CLIENT_VERSION);
+        assert.equal(DEFAULT_CLIENT_VERSION, '1.19.0.8_20261228');
+        assert.equal(DEFAULT_WX_CLIENT_VERSION, '1.19.0.8_20261228');
+        for (const platform of ['qq']) {
+            CONFIG.platform = platform;
+            assert.equal(getClientVersion(), DEFAULT_CLIENT_VERSION);
+        }
         for (const platform of ['wx', 'wechat']) {
             CONFIG.platform = platform;
             assert.equal(getClientVersion(), DEFAULT_WX_CLIENT_VERSION);
@@ -36,7 +39,7 @@ test('QQ and WeChat versions can be configured independently', () => {
 test('decoded WeChat login uses configured device fields and does not invent a launch scene', async () => {
     await loadProto();
     const { buildLoginBody } = require('../dist/utils/network');
-    const saved = { platform: CONFIG.platform, clientVersion: CONFIG.clientVersion, wxClientVersion: CONFIG.wxClientVersion, deviceInfo: CONFIG.deviceInfo };
+    const saved = { platform: CONFIG.platform, clientVersion: CONFIG.clientVersion, deviceInfo: CONFIG.deviceInfo };
     try {
         CONFIG.platform = 'wx';
         CONFIG.clientVersion = DEFAULT_CLIENT_VERSION;
@@ -326,3 +329,4 @@ test('kickout and close snapshots preserve diagnostics before cleanup', async ()
     assert.ok(closed.diagnostics.connectionAgeMs >= 1000);
     assert.equal(destroyed, true);
 });
+
