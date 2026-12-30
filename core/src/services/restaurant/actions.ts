@@ -34,7 +34,6 @@ const LABELS: Record<string, string> = {
     hire: '雇佣员工',
     cleanTrash: '清理餐厅垃圾',
     cleanSocialItems: '清理餐厅社交物品',
-    moochDish: '餐厅偷吃',
     processOrders: '处理餐厅订单',
     markRecipeViewed: '查看菜谱',
     claimTask: '领取任务奖励',
@@ -430,24 +429,6 @@ async function operate(action: string, input: any = {}): Promise<any> {
             completed = Math.max(1, model.num(reply.cleaned_count));
             notice = `已清理餐厅垃圾 ${model.num(reply.cleaned_count) || completed} 处${rewards.length ? `，获得 ${rewards.map(r => `${r.name} ×${r.amount}`).join('、')}` : ''}`;
             event = 'restaurant_clean';
-            break;
-        }
-        case 'moochDish': {
-            const gidText = String(payload.gid ?? payload.hostGid ?? payload.host_gid ?? '').trim();
-            if (!/^\d{1,20}$/.test(gidText)) throw error('RESTAURANT_INVALID_INPUT', '好友 GID 无效');
-            await rpc('enterFriend', { host_gid: gidText, global_scene_id: 3, reason: 2 }, true);
-            let reply: any;
-            try {
-                reply = await rpc('moochDish', { host_gid: gidText }, true);
-            } finally {
-                try { await rpc('leaveFriend', { host_gid: gidText, global_scene_id: 3 }, true); } catch { /* 场景恢复失败不影响已完成的偷吃结果 */ }
-            }
-            const dishes = Array.isArray(reply.dishes) ? reply.dishes : [];
-            completed = dishes.length;
-            notice = dishes.length
-                ? `已偷吃 ${dishes.length} 道菜（${dishes.map((d: any) => `${model.dishName(model.num(d.dish_id))} ×${model.num(d.count)}`).join('、')}）`
-                : '没有可偷吃的菜';
-            event = 'restaurant_mooch';
             break;
         }
         case 'cleanSocialItems': {

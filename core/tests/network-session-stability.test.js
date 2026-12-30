@@ -131,3 +131,29 @@ test('a failed handshake ends once and never reuses its Code', () => {
     assert.equal(h.api.getWs(), null);
     assert.equal(h.sockets.length, 1);
 });
+
+test('scene 3 login accepts a reply without restaurant snapshot', async () => {
+    await loadProto();
+    const h = harness();
+    h.api.setSender(async (_service, method) => {
+        assert.equal(method, 'PlayerSceneLogin');
+        return { body: types.PlayerSceneLoginReply.encode({ global_scene_id: 3 }).finish() };
+    });
+    const scene = await h.api.loginGameScene(3);
+    assert.equal(scene.global_scene_id, 3);
+    assert.equal(h.api.getUserState().globalSceneId, 3);
+    h.api.cleanup();
+});
+
+test('scene 3 login still rejects a reply from another scene', async () => {
+    await loadProto();
+    const h = harness();
+    h.api.setSender(async () => ({
+        body: types.PlayerSceneLoginReply.encode({
+            global_scene_id: 1,
+            restaurant_scene_ext_data: Buffer.from([8, 1]),
+        }).finish(),
+    }));
+    await assert.rejects(h.api.loginGameScene(3), /游戏场景登录回包不完整/);
+    h.api.cleanup();
+});

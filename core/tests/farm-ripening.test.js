@@ -103,7 +103,7 @@ test('patrol reuses its land read and rechecks once for harvest only after succe
         const { runFarmOperation } = load('../dist/services/farm/scheduler', {
             '../../models/store': { getAutomation: () => ({ fertilizer: 'normal_ripen' }), isAutomationOn: () => false },
             '../../utils/network': { getUserState: () => ({ gid: 1 }), networkEvents: { emit() {} } },
-            '../../utils/utils': { toNum: Number, log() {}, logWarn() {} },
+            '../../utils/utils': { toNum: Number, log() {}, logWarn() {}, randomDelay: async () => {} },
             '../stats': { recordOperation() {} },
             './api': {
                 getAllLands: async () => { calls.push('read'); return { lands: [land] }; },
@@ -111,7 +111,7 @@ test('patrol reuses its land read and rechecks once for harvest only after succe
             },
             './land-analysis': {
                 analyzeLands: () => calls.includes('ripen') ? { ...status, harvestable: [1] } : status,
-                getCleanableFarmSocialEventItemIds: () => [], resolveRemovableHarvestedLands: async () => ({ growing: [] }),
+                getCleanableFarmSocialEventItemIds: () => [], resolveRemovableHarvestedLands: async () => ({ growing: [], removable: [] }),
             },
             './ripening': {
                 isRipeningOnlyMode: mode => mode === 'normal_ripen',
@@ -126,4 +126,50 @@ test('patrol reuses its land read and rechecks once for harvest only after succe
         assert.equal((await runFarmOperation('all', null, true)).hadWork, successful);
         assert.deepEqual(calls, successful ? ['read', 'ripen', 'read', 'harvest:1'] : ['read', 'ripen']);
     }
+});
+
+test('ripening follow-up waits 0.5-0.8s, harvests once, then plants through automatic pacing', async () => {
+    const calls = [];
+    const pacing = { lastPlantAt: null, defer: true, readyToPlant: true, plantReadyAt: 12345 };
+    const land = growingLand(1, 120);
+    const status = { harvestable: [], needWeed: [], needBug: [], needWater: [], needInteractionCleanup: [],
+        dead: [], empty: [], unlockable: [], upgradable: [], growing: [1] };
+    const { runFarmOperation } = load('../dist/services/farm/scheduler', {
+        '../../models/store': { getAutomation: () => ({ fertilizer: 'normal_ripen', farm_harvest_tiangong: true }), isAutomationOn: key => key === 'farm' },
+        '../../utils/network': { getUserState: () => ({ gid: 1 }), networkEvents: { emit() {} } },
+        '../../utils/utils': {
+            toNum: Number, log() {}, logWarn() {},
+            randomDelay: async (min, max) => { calls.push(`delay:${min}-${max}`); },
+        },
+        '../stats': { recordOperation() {} },
+        './api': {
+            getAllLands: async () => { calls.push('read'); return { lands: [land] }; },
+            harvest: async ids => { calls.push(`harvest:${ids.join(',')}`); return { land: [{ id: 1, plant: null }] }; },
+        },
+        './land-analysis': {
+            analyzeLands: () => calls.includes('ripen') ? { ...status, harvestable: [1] } : status,
+            getCleanableFarmSocialEventItemIds: () => [],
+            resolveRemovableHarvestedLands: async ids => { calls.push(`resolve:${ids.join(',')}`); return { removable: [1], growing: [] }; },
+        },
+        './ripening': {
+            isRipeningOnlyMode: mode => mode === 'normal_ripen',
+            runRipeningFertilizer: async (config, lands) => { assert.equal(lands[0], land); calls.push('ripen'); return 1; },
+        },
+        './planting': {
+            autoPlantEmptyLands: async (dead, empty, options) => {
+                calls.push(`plant:${dead.join(',')}:${empty.join(',')}`);
+                assert.equal(options.pacing, pacing);
+                assert.equal(options.pacing.readyToPlant, false);
+                assert.equal(options.pacing.plantReadyAt, 0);
+                return { plantedLands: [1], deferredLandIds: [] };
+            },
+            getRemainingPlantDelayMs: () => 0,
+            runFertilizerByConfig: async () => {},
+        },
+    });
+    const result = await runFarmOperation('all', null, true, { generation: 0, pacing });
+    assert.deepEqual(calls, ['read', 'ripen', 'delay:500-800', 'read', 'harvest:1', 'resolve:1', 'plant:1:']);
+    assert.ok(result.actions.includes('催熟1'));
+    assert.ok(result.actions.includes('施肥后收获1'));
+    assert.ok(result.actions.includes('种植1'));
 });

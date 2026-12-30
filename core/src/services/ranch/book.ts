@@ -71,7 +71,8 @@ function buildGiantTargets(normal: any): GiantBookTarget[] {
     for (const entry of sorted) {
         const fruitId = Number(entry.fruit_id) || 0;
         const cfg = animalByProduct.get(fruitId);
-        if (!cfg?.id) continue;
+        // 以 MCAnimalMutation 为准：鸡没有巨大化变异，不能作为刷巨无霸的目标。
+        if (!cfg?.id || !giantProducts.has(fruitId)) continue;
         out.push({ fruitId, animalId: Number(cfg.id), unlocked: !!entry.giant?.unlocked });
     }
     return out;
@@ -84,10 +85,11 @@ async function ensureGiantTargets(force = false): Promise<GiantBookTarget[]> {
     return giantTargetCache.entries;
 }
 
-/** 返回图鉴顺序中第一只 giant 尚未解锁的动物 ID；全部解锁返回 null。 */
-async function getBookTargetAnimalId(): Promise<number | null> {
+/** 返回图鉴顺序中第一只 giant 尚未解锁的动物 ID；可按养殖类型（窝/棚）筛选，全部解锁返回 null。 */
+async function getBookTargetAnimalId(husbandryType?: string): Promise<number | null> {
     const entries = await ensureGiantTargets();
-    return entries.find(row => !row.unlocked)?.animalId ?? null;
+    return entries.find(row => !row.unlocked
+        && (!husbandryType || animalMap.get(row.animalId)?.husbandry_type === husbandryType))?.animalId ?? null;
 }
 
 function invalidateBookTargetCache(): void {

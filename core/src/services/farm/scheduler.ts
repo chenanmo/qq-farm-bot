@@ -229,7 +229,13 @@ function autoHarvestLandIds(status: any): number[] {
  * 催熟施肥后只重查并收获一次，避免形成请求循环。
  * 跟随收获也会走多季补肥：这批作物进入下一季后，主循环里的补肥已经跑完了。
  */
-async function harvestMatureOwnLandsOnce(actions: string[], propagateErrors: boolean = false): Promise<number> {
+async function harvestMatureOwnLandsOnce(
+    actions: string[],
+    propagateErrors: boolean = false,
+    automatic?: { generation: number; pacing: any },
+): Promise<number> {
+    // 催熟后等待随机 0.5~0.8 秒，让服务端成熟状态落地后再重查并收获。
+    await randomDelay(500, 800);
     let latest: any;
     try {
         latest = await getAllLands();
@@ -264,6 +270,34 @@ async function harvestMatureOwnLandsOnce(actions: string[], propagateErrors: boo
         });
         const classified = await resolveRemovableHarvestedLands(harvestable, harvestReply);
         await runMultiSeasonFertilizer(classified.growing, propagateErrors);
+        if (Array.isArray(classified.removable) && classified.removable.length > 0) {
+            if (automatic && !canContinueFarm(automatic.generation)) return harvestable.length;
+            const pacing = automatic
+                ? automatic.pacing
+                : { lastPlantAt: null, plantDelaySeconds: 0, plantIntervalSeconds: 0 };
+            if (automatic) {
+                // 新空出的地块按“空地等待后种植”设置重新计时，种植间隔/换种子延迟沿用同一 pacing。
+                pacing.readyToPlant = false;
+                pacing.plantReadyAt = 0;
+            }
+            try {
+                const plantResult = await autoPlantEmptyLands(classified.removable, [], {
+                    propagateErrors,
+                    knownLands: lands,
+                    pacing,
+                });
+                const plantedCount = Array.isArray(plantResult?.plantedLands) ? plantResult.plantedLands.length : 0;
+                const deferredCount = Array.isArray(plantResult?.deferredLandIds) ? plantResult.deferredLandIds.length : 0;
+                if (plantedCount > 0) {
+                    actions.push(`种植${plantedCount}`);
+                    recordOperation('plant', plantedCount);
+                }
+                if (deferredCount > 0) actions.push(`预留${deferredCount}`);
+            } catch (e: any) {
+                logWarn('种植', e.message);
+                if (propagateErrors) throw e;
+            }
+        }
         return harvestable.length;
     } catch (e: any) {
         logWarn('收获', `施肥后立即收获失败: ${e.message}`, {
@@ -598,7 +632,7 @@ async function runFarmOperation(
                 const count = await runRipeningFertilizer(getAutomation(), fertilizerSnapshot, propagateErrors);
                 if (count > 0) {
                     actions.push(`催熟${count}`);
-                    await harvestMatureOwnLandsOnce(actions, propagateErrors);
+                    await harvestMatureOwnLandsOnce(actions, propagateErrors, automatic);
                 }
             } catch (e: any) {
                 logWarn('施肥', `巡田时施肥失败: ${e.message}`);
