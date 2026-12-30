@@ -524,13 +524,19 @@ async function runInner(options: RunOptions = {}): Promise<void> {
 
             if (enabled('ranch_buy')) {
                 const bagFirst = auto.ranch_strategy === 'bag_priority';
-                // 图鉴优先：按图鉴顺序盯着第一只 giant 未解锁的动物一直养，全部解完退回等级策略。
-                const bookTarget = auto.ranch_strategy === 'book_priority'
-                    ? await require('./book').getBookTargetAnimalId()
-                    : null;
-                const bookKind = bookTarget ? animalMap.get(bookTarget)?.husbandry_type : '';
-                const pens: any[] = raw.cells.facilities.filter((f: any) => f.state === 1 && f.ranch?.animal_count < f.ranch?.capacity
-                    && (!bookTarget || (bookKind === '窝' ? 1 : 2) === Number(f.ranch?.husbandry_type)));
+                // 图鉴优先：窝、棚各自按图鉴顺序盯第一只 giant 未解锁的动物同时养；某一类全部解完后该类退回等级策略。
+                const bookPriority = auto.ranch_strategy === 'book_priority';
+                const bookTargets: Record<number, number | null> = {};
+                if (bookPriority) {
+                    const book = require('./book');
+                    bookTargets[1] = await book.getBookTargetAnimalId('窝');
+                    bookTargets[2] = await book.getBookTargetAnimalId('棚');
+                }
+                const bookTargetFor = (pen: any): number | null => {
+                    if (!bookPriority) return null;
+                    return bookTargets[Number(pen.ranch?.husbandry_type) === 1 ? 1 : 2] ?? null;
+                };
+                const pens: any[] = raw.cells.facilities.filter((f: any) => f.state === 1 && f.ranch?.animal_count < f.ranch?.capacity);
                 const vacancies = (id: string) => {
                     const ranch = raw.cells.facilities.find((f: any) => quantity(f.instance_id) === id)?.ranch;
                     return ranch ? Math.max(0, ranch.capacity - ranch.animal_count) : 0;
@@ -558,6 +564,7 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                 // 续跑也按最新空位放养。先处理两种设施的背包库存，之后才读取购买备选。
                 const purchasePens = [];
                 for (const pen of pens) {
+                    const bookTarget = bookTargetFor(pen);
                     const placed = bookTarget ? await placeCubs(pen, bookTarget) : (!bagFirst || await placeCubs(pen));
                     if (placed && vacancies(quantity(pen.instance_id)) > 0) purchasePens.push(pen);
                 }
@@ -565,6 +572,7 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                     checkpoint();
                     const shop = await catalog(raw, 5);
                     for (const pen of purchasePens) {
+                        const bookTarget = bookTargetFor(pen);
                         const selected = selectAnimal(shop.goods, auto, pen.ranch.husbandry_type, bookTarget);
                         if (!selected) continue;
                         if (bookTarget ? !await placeCubs(pen, selected.animal.id) : (!bagFirst && !await placeCubs(pen, selected.animal.id))) continue;
