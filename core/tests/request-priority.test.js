@@ -2,10 +2,16 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {
+    BACKGROUND_PACING_MS,
+    BUSINESS_PACING_MS,
     CLASS_STARVATION_MS,
     MAX_BUSINESS_IN_FLIGHT,
     MAX_NON_FOREGROUND_BUSINESS_IN_FLIGHT,
+    backgroundPacingWaitMs,
+    businessPacingWaitMs,
     describeRequestClassMarker,
+    isBackgroundPacedClass,
+    isBusinessPacedClass,
     isClassQueueFull,
     maxQueuedForClass,
     resolveRequestClass,
@@ -15,6 +21,30 @@ const {
 function queued(requestClass, extra = {}) {
     return { requestClass, enqueuedAt: 1_000_000, ...extra };
 }
+
+test('除心跳/ACE 外的业务请求统一按最小间隔节流，所有业务班次共用同一把时间尺', () => {
+    const last = 10_000;
+    assert.equal(isBackgroundPacedClass('farm'), true);
+    assert.equal(isBackgroundPacedClass('friend'), true);
+    assert.equal(isBackgroundPacedClass('background'), true);
+    assert.equal(isBackgroundPacedClass('foreground'), false);
+    assert.equal(isBackgroundPacedClass('critical'), false);
+    assert.equal(backgroundPacingWaitMs('farm', 0, last), 0);
+    assert.equal(backgroundPacingWaitMs('farm', last, last + 50), BACKGROUND_PACING_MS - 50);
+    assert.equal(backgroundPacingWaitMs('friend', last, last + BACKGROUND_PACING_MS), 0);
+    assert.equal(backgroundPacingWaitMs('foreground', last, last + 1), 0);
+    assert.equal(backgroundPacingWaitMs('critical', last, last + 1), 0);
+
+    assert.equal(isBusinessPacedClass('foreground'), true);
+    assert.equal(isBusinessPacedClass('farm'), true);
+    assert.equal(isBusinessPacedClass('friend'), true);
+    assert.equal(isBusinessPacedClass('background'), true);
+    assert.equal(isBusinessPacedClass('critical'), false);
+    assert.equal(businessPacingWaitMs('foreground', last, last + 1), BUSINESS_PACING_MS - 1);
+    assert.equal(businessPacingWaitMs('farm', last, last + 80), BUSINESS_PACING_MS - 80);
+    assert.equal(businessPacingWaitMs('foreground', last, last + BUSINESS_PACING_MS), 0);
+    assert.equal(businessPacingWaitMs('critical', last, last + 1), 0);
+});
 
 test('班次解析：心跳/ACE 永远是 critical，priority:normal 视为未表态', () => {
     assert.equal(resolveRequestClass({ criticalLane: 'heartbeat' }), 'critical');

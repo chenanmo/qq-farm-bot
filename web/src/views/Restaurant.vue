@@ -3,18 +3,20 @@ import { NButton } from 'naive-ui/es/button'
 import { NTab } from 'naive-ui/es/tabs'
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { RouterLink, useRoute } from 'vue-router'
 import api, { getApiErrorMessage } from '@/api'
 import PageTabs from '@/components/PageTabs.vue'
 import RestaurantDecorRoom from '@/components/RestaurantDecorRoom.vue'
 import RestaurantTaskPanel from '@/components/RestaurantTaskPanel.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import RunLogCard from '@/components/RunLogCard.vue'
+import { useDiamondBalance } from '@/composables/useDiamondBalance'
 import catalogData from '@/data/restaurantCatalog.json'
 import { getPlatformLabel, useAccountStore } from '@/stores/account'
 import { useRestaurantStore, type RestaurantSection } from '@/stores/restaurant'
 import { useStatusStore } from '@/stores/status'
 import { useToastStore } from '@/stores/toast'
+import { resolveRestaurantCurrencyCounts } from '@/utils/restaurant-currency'
 
 interface SectionTab { key: RestaurantSection, label: string, icon: string, path: string }
 
@@ -32,12 +34,12 @@ const TABS: SectionTab[] = [
   { key: 'battlePass', label: '爆单计划', icon: 'i-carbon-growth', path: '/restaurant/battlepass' },
   { key: 'tasks', label: '任务', icon: 'i-carbon-task', path: '/restaurant/tasks' },
 ]
-// 顶栏菜单只在个人页面展示，概览页不显示顶栏；活动只在活动页体现。
-// 个人页顶栏参考牧场「我的任务」布局：个人 / 我的任务 / 菜谱 / 仓库 / 商城 / 工作 / 好友。
+// 顶栏菜单只在个人页面展示，概览页不显示顶栏。
+// 个人页顶栏只放个人 / 我的任务 / 仓库；菜谱、商城、工作、好友等继续从侧边栏进入。
 const PERSONAL_TABS: SectionTab[] = [
-  ...TABS.filter(tab => !['overview', 'activity', 'opening', 'battlePass', 'tasks'].includes(tab.key)).slice(0, 1),
+  { key: 'personal', label: '个人', icon: 'i-carbon-sprout', path: '/restaurant/personal' },
   { key: 'myTasks', label: '我的任务', icon: 'i-carbon-task', path: '/restaurant/personal' },
-  ...TABS.filter(tab => !['overview', 'activity', 'opening', 'battlePass', 'tasks'].includes(tab.key)).slice(1),
+  { key: 'warehouse', label: '仓库', icon: 'i-carbon-cube', path: '/restaurant/personal' },
 ]
 
 const CATALOG: any = catalogData
@@ -60,15 +62,71 @@ function cuisineLogo(id: number | string | null | undefined): string {
 const ITEM_NAMES: Record<string, string> = Object.fromEntries(Object.entries(CATALOG.items || {}).map(([id, meta]: [string, any]) => [id, String(meta?.name || '')]))
 const RECIPE_STATUS_NAMES: Record<number, string> = { 0: '未掌握', 1: '待研发', 2: '已掌握', 3: '等级不足', 4: '研发中' }
 const ITEM_ICONS: Record<string, string> = {
+  '1001': '/restaurant-assets/items/1001.png',
   '1004': '/restaurant-assets/items/1004.png',
   '1034': '/restaurant-assets/items/1034.png',
   '1035': '/restaurant-assets/items/1035.png',
   '1036': '/restaurant-assets/items/1036.png',
+  '1060': '/restaurant-assets/items/1060.svg',
+  '1061': '/restaurant-assets/items/1061.svg',
   '1104': '/restaurant-assets/items/1104.png',
   '6020': '/restaurant-assets/items/6020.png',
+  '6021': '/restaurant-assets/items/6021.png',
+  '6022': '/restaurant-assets/items/6022.png',
+  '6023': '/restaurant-assets/items/6023.png',
   '80041': '/restaurant-assets/items/80041.png',
+  '80042': '/restaurant-assets/items/80042.png',
+  '80043': '/restaurant-assets/items/80043.png',
+  '101408': '/restaurant-assets/items/101408.svg',
+  '101409': '/restaurant-assets/items/101408.svg',
+  '101410': '/restaurant-assets/items/101408.svg',
+  '101665': '/restaurant-assets/items/101665.svg',
+  '101666': '/restaurant-assets/items/101665.svg',
+  '101667': '/restaurant-assets/items/101665.svg',
+  '101670': '/restaurant-assets/items/101665.svg',
+  '101671': '/restaurant-assets/items/101665.svg',
   '390001': '/restaurant-assets/items/390001.png',
+  '390002': '/restaurant-assets/items/390002.png',
+  '390003': '/restaurant-assets/items/390003.png',
   '390004': '/restaurant-assets/items/390004.png',
+  '390005': '/restaurant-assets/items/390005.png',
+  '390006': '/restaurant-assets/items/390006.png',
+  '1999001': '/restaurant-assets/items/1999001.png',
+  '1999002': '/restaurant-assets/items/1999002.png',
+  '1999003': '/restaurant-assets/items/1999003.png',
+  '1999004': '/restaurant-assets/items/1999004.png',
+  '1999005': '/restaurant-assets/items/1999005.png',
+  '1999006': '/restaurant-assets/items/1999006.png',
+  '1999007': '/restaurant-assets/items/1999007.png',
+  '1999008': '/restaurant-assets/items/1999008.png',
+  '1999009': '/restaurant-assets/items/1999009.png',
+  '1999010': '/restaurant-assets/items/1999010.png',
+  '1999011': '/restaurant-assets/items/1999011.png',
+  '1999012': '/restaurant-assets/items/1999012.png',
+  '1999013': '/restaurant-assets/items/1999013.png',
+  '1999014': '/restaurant-assets/items/1999014.png',
+  '1999015': '/restaurant-assets/items/1999015.png',
+  '1999016': '/restaurant-assets/items/1999016.png',
+  '1999017': '/restaurant-assets/items/1999017.png',
+  '1999018': '/restaurant-assets/items/1999018.png',
+  '1999019': '/restaurant-assets/items/1999019.png',
+  '1999020': '/restaurant-assets/items/1999020.png',
+  '1999021': '/restaurant-assets/items/1999021.png',
+  '1999022': '/restaurant-assets/items/1999022.png',
+  '1999023': '/restaurant-assets/items/1999023.png',
+  '1999024': '/restaurant-assets/items/1999024.png',
+  '1999025': '/restaurant-assets/items/1999025.png',
+  '1999026': '/restaurant-assets/items/1999026.png',
+  '1999027': '/restaurant-assets/items/1999027.png',
+  '1999028': '/restaurant-assets/items/1999028.png',
+  '1999029': '/restaurant-assets/items/1999029.png',
+  '1999030': '/restaurant-assets/items/1999030.png',
+  '1999031': '/restaurant-assets/items/1999031.png',
+  '1999032': '/restaurant-assets/items/1999032.png',
+  '1999033': '/restaurant-assets/items/1999033.png',
+  '1999034': '/restaurant-assets/items/1999034.png',
+  '1999035': '/restaurant-assets/items/1999035.png',
+  '1999037': '/restaurant-assets/items/1999037.png',
 }
 
 const route = useRoute()
@@ -89,23 +147,28 @@ const personalTab = ref<RestaurantSection>('personal')
 const activeSection = computed<RestaurantSection>(() => {
   if (section.value === 'personal')
     return personalTab.value
-  if (section.value === 'opening' || section.value === 'battlePass')
-    return 'activity'
   return section.value
 })
 watch(section, (next) => {
   if (next === 'personal')
     personalTab.value = 'personal'
-  if (next === 'opening')
-    expandedActivities.opening = true
-  if (next === 'battlePass')
-    expandedActivities.battlePass = true
 })
 
 const createForm = reactive({ name: '', cuisineId: 2, avatar: 1 })
 const restockCounts = reactive<Record<number, string>>({})
 const replaceSelection = reactive<Record<number, number>>({})
-const hireRoles = reactive<Record<number, number>>({})
+const hireRoles = reactive<Record<string, number>>({})
+function candidateRoleKey(candidate: any): string {
+  if (Number(candidate?.staffCfgId) > 0)
+    return `cfg:${candidate.staffCfgId}`
+  return `uid:${String(candidate?.person?.uid || candidate?.name || '')}`
+}
+function defaultCandidateRole(candidate: any): number {
+  const scopeRole = Number((candidate?.buffs || []).find((b: any) => Number(b?.scopeRole) > 0)?.scopeRole || 0)
+  if ([1, 2, 3].includes(scopeRole))
+    return scopeRole
+  return Number(candidate?.workingJob || 2)
+}
 const failedAvatars = reactive<Record<string, boolean>>({})
 const failedImages = reactive<Record<string, boolean>>({})
 
@@ -139,6 +202,33 @@ const avatar = computed(() => {
 const platformLabel = computed(() => getPlatformLabel(currentAccount.value?.platform))
 watch(avatar, () => { failedAvatar.value = '' })
 const claimableTasks = computed(() => (state.value?.tasks || []).filter((t: any) => t.canClaim).length)
+const isFriendRestaurantOpened = (friend: any) => friend?.restaurantOpened === undefined
+  ? Number(friend?.restaurantLevel || 0) > 0
+  : Boolean(friend.restaurantOpened)
+const sortedFriends = computed(() => {
+  const list = Array.isArray(state.value?.friends) ? [...state.value.friends] : []
+  return list.sort((a: any, b: any) => {
+    const ao = isFriendRestaurantOpened(a) ? 1 : 0
+    const bo = isFriendRestaurantOpened(b) ? 1 : 0
+    if (ao !== bo)
+      return bo - ao
+    if (ao && Number(a.restaurantLevel || 0) !== Number(b.restaurantLevel || 0))
+      return Number(b.restaurantLevel || 0) - Number(a.restaurantLevel || 0)
+    if (Number(a.level || 0) !== Number(b.level || 0))
+      return Number(b.level || 0) - Number(a.level || 0)
+    return String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN')
+      || String(a.gid || '').localeCompare(String(b.gid || ''))
+  })
+})
+const openedFriendCount = computed(() => sortedFriends.value.filter(isFriendRestaurantOpened).length)
+const friendCuisineName = (friend: any) => {
+  const id = Number(friend?.restaurantCuisineId || 0)
+  if (!id) return ''
+  return String(friend?.restaurantCuisineName || CATALOG.cuisines?.[String(id)] || `菜系 ${id}`)
+}
+const friendOptionLabel = (friend: any) => isFriendRestaurantOpened(friend)
+  ? `${friend.name}（${friend.gid}） · 餐厅 Lv.${friend.restaurantLevel || '—'}${friendCuisineName(friend) ? ` · ${friendCuisineName(friend)}` : ''}`
+  : `${friend.name}（${friend.gid}） · 未开启餐厅`
 const ITEM_EMOJI: Record<string, string> = { '1004': '💎', '1034': '🪙', '1035': '⏱️', '1036': '🎫', '80041': '🥡' }
 const CURRENCY_DEFS = [
   { id: 1034, name: '美食金币', icon: '/restaurant-assets/items/1034.png', emoji: '🪙', duration: false },
@@ -146,16 +236,15 @@ const CURRENCY_DEFS = [
   { id: 1004, name: '钻石', icon: '/restaurant-assets/items/1004.png', emoji: '💎', duration: false },
   { id: 1035, name: '时钟', icon: '/restaurant-assets/items/1035.png', emoji: '⏱️', duration: true },
 ]
-const assetTiles = computed(() => CURRENCY_DEFS.map((item) => {
-  const bagItems = state.value?.bag?.allItems || state.value?.bag?.virtualItems || state.value?.bag?.items || []
-  const found = bagItems.find((entry: any) => Number(entry.itemId ?? entry.id) === item.id)
-  const count = Number(found?.count || 0)
-  return {
-    ...item,
-    count,
-    display: item.duration ? formatDurationSec(count) : fmt(count),
-  }
-}))
+const { diamond, refresh: refreshDiamond } = useDiamondBalance()
+const assetTiles = computed(() => resolveRestaurantCurrencyCounts(CURRENCY_DEFS, state.value?.bagError ? null : state.value?.bag ?? null, diamond.value).map(item => ({
+  ...item,
+  display: item.count === null ? '—' : item.duration ? formatDurationSec(item.count) : fmt(item.count),
+})))
+// 快照刷新时顺带刷新钻石（接口自带 30s 节流），余额与页面数据同步变化。
+watch(() => state.value?.fetchedAt, () => {
+  void refreshDiamond()
+})
 const mallBalances = computed(() => assetTiles.value.filter(item => item.id !== 1035))
 const opening = computed(() => state.value?.opening || null)
 const battlePass = computed(() => state.value?.battlePass || null)
@@ -185,9 +274,18 @@ const warehouseItems = computed<any[]>(() => {
   })
 })
 
+let accountGeneration = 0
+watch(currentAccountId, () => {
+  accountGeneration++
+  liveCareer.value = liveBag.value = null
+  liveCareerError.value = ''
+  liveCareerLoading.value = bagLoading.value = false
+  resignPreview.value = trustCheck.value = detailDish.value = selectedFurniture.value = null
+})
 async function loadLiveCareer() {
   const id = String(currentAccountId.value || '')
-  if (!id)
+  const version = accountGeneration
+  if (!id || liveCareerLoading.value)
     return
   liveCareerLoading.value = true
   try {
@@ -196,22 +294,28 @@ async function loadLiveCareer() {
       timeout: 30000,
       skipErrorToast: true,
     } as any)
+    if (version !== accountGeneration)
+      return
     if (!res.data?.ok)
       throw new Error(res.data?.error || '生涯读取失败')
     liveCareer.value = res.data.data || null
     liveCareerError.value = ''
   }
   catch (cause) {
+    if (version !== accountGeneration)
+      return
     liveCareerError.value = getApiErrorMessage(cause, '生涯读取失败')
   }
   finally {
-    liveCareerLoading.value = false
+    if (version === accountGeneration)
+      liveCareerLoading.value = false
   }
 }
 
 async function loadLiveBag() {
   const id = String(currentAccountId.value || '')
-  if (!id)
+  const version = accountGeneration
+  if (!id || bagLoading.value)
     return
   bagLoading.value = true
   try {
@@ -220,15 +324,20 @@ async function loadLiveBag() {
       timeout: 30000,
       skipErrorToast: true,
     } as any)
+    if (version !== accountGeneration)
+      return
     if (!res.data?.ok)
       throw new Error(res.data?.error || '仓库读取失败')
     liveBag.value = res.data.data || null
   }
   catch (cause) {
+    if (version !== accountGeneration)
+      return
     toast.error(getApiErrorMessage(cause, '仓库实时数量读取失败'))
   }
   finally {
-    bagLoading.value = false
+    if (version === accountGeneration)
+      bagLoading.value = false
   }
 }
 
@@ -253,7 +362,10 @@ async function confirmUseItem() {
     if (result) {
       useTargetItem.value = null
       useTargetGid.value = ''
-      await loadLiveBag()
+      if (result.snapshot?.bag)
+        liveBag.value = result.snapshot.bag
+      else
+        await loadLiveBag()
     }
   }
   finally {
@@ -263,12 +375,16 @@ async function confirmUseItem() {
 async function useWarehouseItem(item: any) {
   if (itemNeedsTarget(item)) {
     useTargetItem.value = item
-    useTargetGid.value = String(state.value?.friends?.[0]?.gid || '')
+    useTargetGid.value = String(sortedFriends.value.find((f: any) => isFriendRestaurantOpened(f))?.gid || sortedFriends.value[0]?.gid || '')
     return
   }
   const result = await act('useItem', { itemId: Number(item.itemId), count: 1 })
-  if (result)
-    await loadLiveBag()
+  if (result) {
+    if (result.snapshot?.bag)
+      liveBag.value = result.snapshot.bag
+    else
+      await loadLiveBag()
+  }
 }
 const careerDecorPercent = computed(() => {
   const c = career.value
@@ -321,21 +437,32 @@ const battleScoreText = computed(() => {
   return fmt(pass.score)
 })
 const overviewStats = computed(() => [
-  { key: 'slots', label: '在售菜品', value: `${(state.value?.slots || []).filter((slot: any) => slot.active && slot.dishId > 0).length} 道` },
-  { key: 'orders', label: '当前订单', value: `${state.value?.orders?.length || 0} 单` },
-  { key: 'recipes', label: '已掌握菜谱', value: `${masteredRecipes.value.length} 道` },
-  { key: 'employees', label: '店铺员工', value: `${state.value?.employees?.length || 0} 人` },
-  { key: 'warehouse', label: '餐厅仓库', value: `${state.value?.bag?.usedSlots || 0}/${state.value?.bag?.capacity || '—'}` },
-  { key: 'study', label: '偷师进行中', value: `${activeDispatches.value.length} 个` },
+  { key: 'slots', label: '在售菜品', value: `${(state.value?.slots || []).filter((slot: any) => slot.active && slot.dishId > 0).length} 道`, icon: 'i-carbon-restaurant', tone: 'amber' },
+  { key: 'orders', label: '当前订单', value: `${state.value?.orders?.length || 0} 单`, icon: 'i-carbon-receipt', tone: 'sky' },
+  { key: 'recipes', label: '已掌握菜谱', value: `${masteredRecipes.value.length} 道`, icon: 'i-carbon-book', tone: 'orange' },
+  { key: 'employees', label: '店铺员工', value: `${state.value?.employees?.length || 0} 人`, icon: 'i-carbon-user-multiple', tone: 'emerald' },
+  { key: 'warehouse', label: '餐厅仓库', value: `${state.value?.bag?.usedSlots || 0}/${state.value?.bag?.capacity || '—'}`, icon: 'i-carbon-cube', tone: 'teal' },
+  { key: 'study', label: '偷师进行中', value: `${activeDispatches.value.length} 个`, icon: 'i-carbon-education', tone: 'violet' },
 ])
+const overviewForecast = computed(() => {
+  const f = state.value?.businessForecast
+  if (!f)
+    return null
+  const coinPerHour = Number(f.coinPerHour || 0)
+  const expPerHour = Number(f.expPerHour || 0)
+  const ordersPerHour = Number(f.ordersPerHour || 0)
+  const sellOutAtMs = Number(f.sellOutAtMs || 0)
+  if (!coinPerHour && !expPerHour && !ordersPerHour && !sellOutAtMs)
+    return null
+  return { coinPerHour, expPerHour, ordersPerHour, sellOutAtMs }
+})
 const overviewTodo = computed(() => [
   { label: '待补货', value: lowStockSlots.value.length, icon: 'i-carbon-inventory-management text-amber-500' },
   { label: '待领任务', value: claimableTasks.value, icon: 'i-carbon-task text-primary' },
   { label: '偷师进行中', value: activeDispatches.value.length, icon: 'i-carbon-education text-sky-500' },
   { label: '可清理垃圾', value: state.value?.social?.trashes?.length || 0, icon: 'i-carbon-clean text-violet-400' },
 ])
-// 活动页：每个活动默认折叠，展开后按栏目左右切换（开业大吉按星点/天数，爆单计划按免费/进阶）
-const expandedActivities = reactive<Record<string, boolean>>({ opening: false, battlePass: false })
+// 活动页：活动卡片进入详情，详情页按栏目左右切换（开业大吉按星点/天数，爆单计划按免费/进阶）
 const openingColumn = ref('tiers')
 const battlePassColumn = ref('group-1')
 const openingTabsEl = ref<HTMLElement | null>(null)
@@ -391,6 +518,50 @@ const battlePassColumnTiers = computed<any[]>(() => {
   if (!col) return []
   return (battlePass.value?.tiers || []).filter((t: any) => Number(t.groupId) === Number(col.groupId))
 })
+const activityDateFormatter = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+function formatActivityTime(ms: unknown): string {
+  const value = Number(ms || 0)
+  if (!Number.isFinite(value) || value <= 0)
+    return ''
+  return activityDateFormatter.format(new Date(value))
+}
+function formatActivityPeriod(activity: any): string {
+  const begin = formatActivityTime(activity?.beginMs)
+  const end = formatActivityTime(activity?.endMs)
+  if (begin && end)
+    return `${begin} - ${end}`
+  if (begin)
+    return `${begin} 开始`
+  if (end)
+    return `${end} 结束`
+  return '活动时间待定'
+}
+const restaurantActivities = computed(() => [
+  {
+    key: 'opening',
+    name: opening.value?.title || '开业大吉',
+    icon: 'i-carbon-gift',
+    path: '/restaurant/opening',
+    desc: '七日签到与每日任务，累计星点领取奖励',
+    activity: opening.value,
+    claimable: Number(opening.value?.claimableTaskCount || 0) + Number(opening.value?.claimableTierCount || 0),
+  },
+  {
+    key: 'battlePass',
+    name: battlePass.value?.title || '爆单计划',
+    icon: 'i-carbon-growth',
+    path: '/restaurant/battlepass',
+    desc: '完成经营目标积攒积分，解锁免费与进阶奖励',
+    activity: battlePass.value,
+    claimable: Number(battlePass.value?.claimableCount || 0),
+  },
+])
 function switchActivityColumn(columns: any[], current: string, delta: number, setter: (key: string) => void, el: HTMLElement | null) {
   if (!columns.length) return
   const index = Math.max(0, columns.findIndex(c => c.key === current))
@@ -423,9 +594,101 @@ const slotGroups = computed(() => {
     { key: 'side', label: '配餐', slots: slots.filter((slot: any) => slot.kind === 2) },
   ].filter(group => group.slots.length)
 })
-const activeDispatches = computed(() => (state.value?.studyDispatches || []).filter((d: any) => d.status === 1))
-const decorCatalogItems = computed(() => (state.value?.build?.items || []).filter((item: any) => decorTab.value === 'skin' ? !!item.isSkin : !item.isSkin))
-const buildItems = computed(() => decorCatalogItems.value.filter((item: any) => buildCategory.value === '全部' || item.category === buildCategory.value))
+const activeDispatches = computed(() => (state.value?.studyDispatches || []).filter((d: any) => [1, 2].includes(Number(d.status))))
+const decorCatalogItems = computed(() => {
+  const list = (state.value?.build?.items || []).filter((item: any) => decorTab.value === 'skin' ? !!item.isSkin : !item.isSkin)
+  if (decorTab.value !== 'skin')
+    return list
+  return [...list].sort((a: any, b: any) => (
+    Number(b.owned > 0) - Number(a.owned > 0)
+    || Number(!isBuildLocked(b)) - Number(!isBuildLocked(a))
+    || Number(a.furnitureTypeCode || 99) - Number(b.furnitureTypeCode || 99)
+    || Number(a.furnitureCfgId || 0) - Number(b.furnitureCfgId || 0)
+  ))
+})
+const SKIN_TYPE_ORDER = ['桌椅', '灶台', '出餐台', '地板', '墙纸', '门', '学艺台', '招牌', '地毯', '摆件', '墙饰']
+const decorFilterOptions = computed(() => {
+  const items = decorCatalogItems.value
+  if (decorTab.value === 'skin') {
+    const counts = new Map<string, number>()
+    for (const item of items) {
+      const t = String(item.furnitureType || item.category || '')
+      if (t) counts.set(t, (counts.get(t) || 0) + 1)
+    }
+    const ordered = [
+      ...SKIN_TYPE_ORDER.filter(t => (counts.get(t) || 0) > 0),
+      ...Array.from(counts.keys()).filter(t => !SKIN_TYPE_ORDER.includes(t)),
+    ]
+    return [
+      { key: '全部', label: '全部', count: items.length },
+      ...ordered.map(t => ({ key: t, label: t, count: counts.get(t) || 0 })),
+    ]
+  }
+  const baseCats = ['基础设施', '摆件', '墙饰', '地毯']
+  return [
+    { key: '全部', label: '全部', count: items.length },
+    ...baseCats.map(cat => ({ key: cat, label: cat, count: items.filter((i: any) => i.category === cat).length })),
+  ]
+})
+const buildItems = computed(() => decorCatalogItems.value.filter((item: any) => {
+  if (buildCategory.value === '全部')
+    return true
+  return decorTab.value === 'skin'
+    ? String(item.furnitureType || item.category || '') === buildCategory.value
+    : item.category === buildCategory.value
+}))
+const restaurantLevelBar = computed(() => {
+  const info = state.value?.info
+  const lp = info?.levelProgress
+  const level = Number(info?.level || 0)
+  const exp = Number(info?.exp || 0)
+  const expPerHour = Number(state.value?.businessForecast?.expPerHour || 0)
+  if (lp?.available) {
+    if (lp.maxLevel || lp.needed === null) {
+      return {
+        available: true,
+        capped: true,
+        percent: 100,
+        valueText: `${fmt(exp)} 经验`,
+        badgeText: '满级',
+        subText: '已达当前最高等级',
+      }
+    }
+    const current = Number(lp.current || 0)
+    const needed = Math.max(1, Number(lp.needed || 1))
+    const percent = Math.min(100, Math.max(0, Number(lp.percent ?? Math.round(current / needed * 100))))
+    const remain = Math.max(0, needed - current)
+    let etaText = ''
+    if (remain > 0 && expPerHour > 0) {
+      const totalMins = Math.max(1, Math.ceil(remain / expPerHour * 60))
+      const days = Math.floor(totalMins / 1440)
+      const hours = Math.floor((totalMins % 1440) / 60)
+      const mins = totalMins % 60
+      if (days > 0)
+        etaText = ` · 约 ${days} 天 ${hours} 小时升级`
+      else if (hours > 0)
+        etaText = ` · 约 ${hours} 小时 ${mins} 分钟升级`
+      else
+        etaText = ` · 约 ${mins} 分钟升级`
+    }
+    return {
+      available: true,
+      capped: false,
+      percent,
+      valueText: `${fmt(current)} / ${fmt(needed)}`,
+      badgeText: `${percent}%`,
+      subText: `距 Lv.${level + 1} 还需 ${fmt(remain)} 经验${etaText}`,
+    }
+  }
+  return {
+    available: false,
+    capped: false,
+    percent: 0,
+    valueText: `累计 ${fmt(exp)} 经验`,
+    badgeText: expPerHour > 0 ? `+${fmt(expPerHour)}/时` : '升级表待同步',
+    subText: expPerHour > 0 ? `当前 Lv.${level} · 预计每小时 +${fmt(expPerHour)} 经验（升级所需经验待同步官方配置表）` : `当前 Lv.${level} · 升级所需经验待同步官方配置表`,
+  }
+})
 const decorPercent = computed(() => {
   const decor = state.value?.decor
   if (!decor || !decor.nextLevelScore)
@@ -433,7 +696,7 @@ const decorPercent = computed(() => {
   return Math.min(100, Math.max(0, Math.round(decor.score / decor.nextLevelScore * 100)))
 })
 const warehousePercent = computed(() => {
-  const bag = state.value?.bag
+  const bag = liveBag.value?.capacity ? liveBag.value : state.value?.bag
   if (!bag || !bag.capacity)
     return 0
   return Math.min(100, Math.round(bag.usedSlots / bag.capacity * 100))
@@ -538,26 +801,27 @@ const filteredRecipes = computed(() => completedRecipes.value.filter((recipe: an
   return true
 }))
 
-watch(
-  () => [currentAccountId.value, activeSection.value] as const,
-  ([accountId, view]) => {
-    if (!accountId)
-      return
-    void restaurant.load(String(accountId), view)
-    if (activeSection.value === 'personal')
-      void loadLiveCareer()
-    if (activeSection.value === 'warehouse')
-      void loadLiveBag()
-  },
-  { immediate: true },
-)
+let friendsLoadedFor = ''
+watch(currentAccountId, (accountId) => {
+  friendsLoadedFor = ''
+  if (accountId)
+    void restaurant.load(String(accountId), 'all')
+}, { immediate: true })
+watch(activeSection, (view) => {
+  const accountId = String(currentAccountId.value || '')
+  if (!accountId || view !== 'friends' || friendsLoadedFor === accountId)
+    return
+  friendsLoadedFor = accountId
+  void restaurant.load(accountId, 'friends')
+})
 
 watch(state, (next) => {
   if (!next)
     return
   for (const candidate of next.candidates || []) {
-    if (candidate.hireable && !(candidate.staffCfgId in hireRoles))
-      hireRoles[candidate.staffCfgId] = Number(candidate.workingJob || 2)
+    const key = candidateRoleKey(candidate)
+    if (candidate.hireable && !(key in hireRoles))
+      hireRoles[key] = defaultCandidateRole(candidate)
   }
   if (Array.isArray(next.mall?.tabs) && next.mall.tabs.length && !next.mall.tabs.some((tab: any) => Number(tab.slotType) === Number(mallSlot.value)))
     mallSlot.value = Number(next.mall.tabs[0].slotType || 8)
@@ -601,6 +865,25 @@ async function act(action: string, payload: Record<string, unknown> = {}) {
     toast.error(restaurant.error)
   }
   return result
+}
+function hasStaffEmploymentId(employee: any): boolean {
+  return /^[1-9]\d{0,18}$/.test(String(employee?.employmentId || ''))
+}
+async function changeStaffJob(employee: any, event: Event) {
+  const select = event.target as HTMLSelectElement | null
+  const current = Number(employee?.role || 0)
+  const job = Number(select?.value || 0)
+  if (!hasStaffEmploymentId(employee) || ![1, 2, 3].includes(job) || job === current) {
+    if (select)
+      select.value = String(current || 0)
+    return
+  }
+  const result = await act('changeStaffJob', { employmentId: employee.employmentId, job })
+  if (!result && select)
+    select.value = String(current || 0)
+}
+function rebalanceStaffJobs() {
+  return act('rebalanceStaffJobs', {})
 }
 function submitCreate() {
   const name = createForm.name.trim()
@@ -652,8 +935,39 @@ function avatarInitial(name: unknown): string {
 }
 
 const resignPreview = ref<any>(null)
+// 此弹窗只来自我的兼职 TrustCheckStart 回执，不是接收方的互动邀请。
 const trustCheck = ref<any>(null)
+const showTrustCheck = ref(false)
 const trustOption = ref(1)
+const jobId = computed(() => state.value?.employ?.selfJob?.employmentId)
+const trustStatus = computed(() => {
+  const check = trustCheck.value
+  if (!check)
+    return ''
+  if (check.byTimeout)
+    return '已超时'
+  if (check.receiverOption)
+    return '对方已回应'
+  if (check.hasUnreadResult)
+    return '有新结果'
+  if (check.deadlineMs > 0 && check.deadlineMs <= nowMs.value)
+    return '已到截止时间'
+  if (!check.nextAction)
+    return '无待处理操作'
+  return '已发起，等待对方回应'
+})
+const canReviewTrustCheck = computed(() => trustCheck.value?.hasUnreadResult
+  || (trustCheck.value?.deadlineMs > nowMs.value && !!trustCheck.value.nextAction
+    && !trustCheck.value.byTimeout && !trustCheck.value.receiverOption))
+
+let trustGeneration = 0
+watch([currentAccountId, activeSection, jobId], () => {
+  trustGeneration++
+  trustCheck.value = null
+  showTrustCheck.value = false
+  trustOption.value = 1
+})
+
 async function previewResign(job: any) {
   const result = await act('previewResign', { employmentId: job.employmentId })
   if (result?.previewResign)
@@ -670,28 +984,31 @@ async function confirmResign() {
   }
 }
 async function startTrustCheck(job: any) {
-  const result = await act('trustCheckStart', { employmentId: job.employmentId, option: Number(trustOption.value) || 1 })
-  if (result?.trustCheck)
-    trustCheck.value = { ...result.trustCheck, employmentId: job.employmentId, shopName: job.shopName }
-  else if (result)
-    await reload()
-}
-async function decideTrustCheck(option: number) {
-  const current = trustCheck.value
-  if (!current)
+  if (!job?.employmentId || job.employmentId !== jobId.value || busy.value || loading.value)
     return
-  const result = await act('trustCheckDecide', { employmentId: current.employmentId, checkId: current.checkId, option })
-  if (result) {
-    trustCheck.value = result.trustCheck ? { ...result.trustCheck, employmentId: current.employmentId, shopName: current.shopName } : null
+  if (canReviewTrustCheck.value) {
+    showTrustCheck.value = true
+    return
+  }
+  const generation = trustGeneration
+  const result = await act('trustCheckStart', { employmentId: job.employmentId, option: Number(trustOption.value) || 1 })
+  if (generation !== trustGeneration || job.employmentId !== jobId.value)
+    return
+  if (result?.trustCheck) {
+    trustCheck.value = { ...result.trustCheck, employmentId: job.employmentId, shopName: job.shopName }
+    showTrustCheck.value = true
+  }
+  else if (result) {
     await reload()
   }
 }
 async function markTrustCheckViewed() {
   const current = trustCheck.value
-  if (!current)
+  if (!showTrustCheck.value || !current?.hasUnreadResult || current.employmentId !== jobId.value || busy.value)
     return
   const result = await act('trustCheckMarkViewed', { employmentId: current.employmentId, checkId: current.checkId })
-  if (result) {
+  if (result && current === trustCheck.value) {
+    showTrustCheck.value = false
     trustCheck.value = null
     await reload()
   }
@@ -718,7 +1035,7 @@ function restockRecipe(recipe: any) {
   const slotId = Number(recipe?.cardState?.slotId || 0)
   if (!slotId)
     return
-  void act('restock', { slotId })
+  void act('restock', { slotId, dishId: recipe.recipeId })
 }
 function replaceRecipe(recipe: any) {
   const slotId = Number(recipe?.cardState?.slotId || 0)
@@ -727,8 +1044,8 @@ function replaceRecipe(recipe: any) {
   void act('replaceDish', { slotId, dishId: recipe.recipeId })
 }
 function hire(candidate: any, option: any) {
-  const role = Number(hireRoles[candidate.staffCfgId] || candidate.workingJob || 2)
-  const targetId = candidate.person?.uid && candidate.person.uid !== '0' ? Number(candidate.person.uid) : 0
+  const role = Number(hireRoles[candidateRoleKey(candidate)] || defaultCandidateRole(candidate))
+  const targetId = candidate.person?.uid && candidate.person.uid !== '0' ? String(candidate.person.uid) : ''
   void act('hire', { staffCfgId: candidate.staffCfgId, optionId: option.optionId, role, source: candidate.type || 1, targetId })
 }
 function selectedIngredients(recipe: any): number[] {
@@ -818,9 +1135,13 @@ function buyMallProduct(product: any) {
     toast.warning(product?.unavailableReason || '该商品当前不可购买')
     return
   }
+  const price = product.price || {}
   void act('buyMallGoods', {
     slotType: Number(activeMallTab.value?.slotType || mallSlot.value),
     goodsId: product.productId,
+    ...(product.isFree || price.itemId
+      ? { expected: { free: !!product.isFree, currency: price.itemId || 0, unit: price.count || 0, name: product.name } }
+      : {}),
     count: product.isFree ? 1 : mallQuantity(product),
   })
 }
@@ -840,12 +1161,27 @@ function productIcon(product: any): string {
   return product?.rewards?.[0]?.icon || ''
 }
 function recallStudy(d: any) {
+  const tuition = dispatchTuition(d)
+  if (tuition) {
+    if (tuition.itemId === 1004) {
+      if (typeof window !== 'undefined' && !window.confirm(`结清该偷师学费需消耗钻石 ×${tuition.amount}，确认支付并结算吗？`))
+        return
+      void act('payStudyTuition', { dispatchId: d.dispatchId, allowDiamond: true })
+      return
+    }
+    void act('payStudyTuition', { dispatchId: d.dispatchId })
+    return
+  }
   void act('recallStudy', { dispatchId: d.dispatchId })
 }
 function visitFriend(friend: any) {
   if (!friend?.gid)
     return
-  void act('visitFriend', { gid: friend.gid })
+  const hostType = Number(friend.hostType)
+  void act('visitFriend', {
+    gid: friend.gid,
+    ...(Number.isSafeInteger(hostType) ? { hostType } : {}),
+  })
 }
 function cleanFriend(friend: any) {
   if (!friend?.gid)
@@ -856,15 +1192,39 @@ function dispatchStudy(candidate: any) {
   const gid = visit.value?.gid
   if (!gid)
     return
-  void act('dispatchStudy', { gid, recipeId: candidate.recipeId })
+  void act('dispatchStudy', {
+    gid,
+    recipeId: candidate.recipeId,
+    hostType: Number(visit.value?.hostType || 0),
+  })
 }
 function chooseFurniture(item: any) {
   selectedFurniture.value = item
   restaurant.clearLayoutPreview()
 }
 function isBuildLocked(item: any): boolean {
+  if (item?.isSkin && Number(item?.owned || 0) > 0)
+    return false
   return Number(item.unlockRestaurantLevel || 0) > Number(state.value?.info?.level || 0)
     || Number(item.unlockDecorLevel || 0) > Number(state.value?.decor?.level || 0)
+}
+function buildItemIconSrc(item: any): string {
+  const key = `build-${item.furnitureCfgId}`
+  const primary = String(item.furnitureIcon || '')
+  const fallback = String(item.fallbackIcon || '')
+  if (primary && !failedImages[key])
+    return primary
+  if (fallback && fallback !== primary && !failedImages[`${key}:fb`])
+    return fallback
+  return ''
+}
+function onBuildItemIconError(item: any) {
+  const key = `build-${item.furnitureCfgId}`
+  if (!failedImages[key]) {
+    failedImages[key] = true
+    return
+  }
+  failedImages[`${key}:fb`] = true
 }
 function lockText(item: any): string {
   const need: string[] = []
@@ -916,10 +1276,28 @@ function dispatchRemaining(d: any): number {
   return Math.max(0, Number(d.durationSec || 0) - Number(d.elapsedSec || 0) - delta)
 }
 function dispatchProgress(d: any): number {
+  if (Number(d.status) === 2)
+    return 100
   const total = Number(d.durationSec || 0)
   if (!total)
     return 0
   return Math.min(100, Math.max(0, Math.round((total - dispatchRemaining(d)) / total * 100)))
+}
+function dispatchTuition(d: any): { itemId: number, name: string, amount: number } | null {
+  const t = d?.tuition
+  const amount = Number(t?.amount || 0)
+  const itemId = Number(t?.itemId || 0)
+  if (itemId <= 0 || amount <= 0)
+    return null
+  return { itemId, name: String(t?.name || `道具 ${itemId}`), amount }
+}
+function dispatchStatusText(d: any): string {
+  const tuition = dispatchTuition(d)
+  if (Number(d.status) === 2 && tuition)
+    return `待缴学费 ${tuition.name} ×${tuition.amount}`
+  if (Number(d.status) === 2)
+    return '已完成，待召回'
+  return `剩余 ${fmtRemaining(dispatchRemaining(d))}`
 }
 function researchRemaining(recipe: any): number {
   if (recipe.status !== 4)
@@ -1030,18 +1408,59 @@ function markImageFailed(key: string) {
                   </NButton>
                 </div>
 
-                <div class="ov-exp">
-                  <div class="ov-exp__labels">
-                    <span>装修评分</span>
-                    <span class="ov-exp__value">{{ fmt(state.decor.score) }} / {{ fmt(state.decor.nextLevelScore) }}<b>{{ decorPercent }}%</b></span>
+                <div class="ov-exp-stack">
+                  <div class="ov-exp">
+                    <div class="ov-exp__labels">
+                      <span class="ov-exp__title">
+                        <img src="/restaurant-assets/items/1104.png" alt="" class="ov-exp__icon">
+                        餐厅等级 · Lv.{{ state.info.level }}
+                      </span>
+                      <span class="ov-exp__value">{{ restaurantLevelBar.valueText }}<b>{{ restaurantLevelBar.badgeText }}</b></span>
+                    </div>
+                    <div class="ov-exp__track">
+                      <div
+                        class="ov-exp__bar ov-exp__bar--level"
+                        :class="{ 'ov-exp__bar--pending': !restaurantLevelBar.available }"
+                        :style="{ width: restaurantLevelBar.available ? `${restaurantLevelBar.percent}%` : '100%' }"
+                      />
+                    </div>
                   </div>
-                  <div class="ov-exp__track">
-                    <div class="ov-exp__bar" :style="{ width: `${decorPercent}%` }" />
+
+                  <div class="ov-exp">
+                    <div class="ov-exp__labels">
+                      <span class="ov-exp__title">
+                        <img src="/restaurant-assets/ui/icon-score.png" alt="" class="ov-exp__icon">
+                        装修评分 · Lv.{{ state.decor.level }}
+                      </span>
+                      <span class="ov-exp__value">{{ fmt(state.decor.score) }} / {{ fmt(state.decor.nextLevelScore) }}<b>{{ decorPercent }}%</b></span>
+                    </div>
+                    <div class="ov-exp__track">
+                      <div class="ov-exp__bar ov-exp__bar--decor" :style="{ width: `${decorPercent}%` }" />
+                    </div>
                   </div>
                 </div>
 
+                <div v-if="overviewForecast" class="ov-forecast-strip">
+                  <span v-if="overviewForecast.coinPerHour > 0" class="ov-forecast-chip">
+                    <img src="/restaurant-assets/items/1034.png" alt="">
+                    +{{ fmt(overviewForecast.coinPerHour) }}/时
+                  </span>
+                  <span v-if="overviewForecast.expPerHour > 0" class="ov-forecast-chip">
+                    <img src="/restaurant-assets/items/1104.png" alt="">
+                    +{{ fmt(overviewForecast.expPerHour) }}/时
+                  </span>
+                  <span v-if="overviewForecast.ordersPerHour > 0" class="ov-forecast-chip">
+                    <span class="i-carbon-receipt" />
+                    {{ fmt(overviewForecast.ordersPerHour) }} 单/时
+                  </span>
+                  <span v-if="overviewForecast.sellOutAtMs > 0" class="ov-forecast-chip ov-forecast-chip--muted">
+                    <span class="i-carbon-time" />
+                    预计售罄 {{ new Date(overviewForecast.sellOutAtMs).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) }}
+                  </span>
+                </div>
+
                 <div class="ov-account__foot">
-                  <span>当前经验 <b>{{ fmt(state.info.exp) }}</b> · 装修等级 <b>{{ state.decor.level }}</b></span>
+                  <span>{{ restaurantLevelBar.subText }}</span>
                   <span>{{ state.info.createdAtMs ? `开店时间 ${new Date(state.info.createdAtMs).toLocaleDateString('zh-CN')}` : '餐厅经营中' }} · 距下一装修档还需 {{ fmt(Math.max(0, state.decor.nextLevelScore - state.decor.score)) }} 评分</span>
                 </div>
               </section>
@@ -1065,8 +1484,11 @@ function markImageFailed(key: string) {
               <section class="ov-card">
                 <h3 class="ov-card__title">经营速览</h3>
                 <div class="ov-tiles">
-                  <div v-for="item in overviewStats" :key="item.key" class="ov-tile">
-                    <span class="ov-tile__label">{{ item.label }}</span>
+                  <div v-for="item in overviewStats" :key="item.key" class="ov-tile ov-tile--rich" :class="`ov-tile--${item.tone}`">
+                    <span class="ov-tile__label">
+                      <span class="ov-tile__badge"><i :class="item.icon" aria-hidden="true" /></span>
+                      {{ item.label }}
+                    </span>
                     <strong class="ov-tile__value">{{ item.value }}</strong>
                   </div>
                 </div>
@@ -1080,11 +1502,11 @@ function markImageFailed(key: string) {
               <img class="dish-icon dish-icon--sm" :src="d.dish.icon" :alt="d.dish.name" @error="markImageFailed(`study-${d.recipeId}`)">
               <div class="study-banner__body">
                 <b>在 {{ d.hostName }} 的餐厅偷师「<span class="rest-dish-name">{{ d.dish.name }}<span v-if="Number(d.dish.level) > 0" class="recipe-level-chip">Lv.{{ d.dish.level }}</span></span>」</b>
-                <div class="rest-muted-text">剩余 {{ fmtRemaining(dispatchRemaining(d)) }} · 已获得熟练度 {{ d.gainedMastery }}/{{ d.targetMastery }}</div>
+                <div class="rest-muted-text">{{ dispatchStatusText(d) }} · 已积累熟练度 {{ d.pendingMastery }}/{{ d.targetMastery }}</div>
                 <div class="decor-progress__bar"><div :style="{ width: `${dispatchProgress(d)}%` }" /></div>
               </div>
               <div class="study-banner__actions">
-                <NButton size="tiny" :loading="busy" @click="recallStudy(d)">召回</NButton>
+                <NButton size="tiny" :type="dispatchTuition(d) ? 'primary' : 'default'" :loading="busy" @click="recallStudy(d)">{{ dispatchTuition(d) ? '缴学费结算' : '召回' }}</NButton>
                 <NButton size="tiny" @click="detailDish = d.dish">查看</NButton>
               </div>
             </div>
@@ -1152,25 +1574,60 @@ function markImageFailed(key: string) {
 
         </template>
 
-        <!-- 活动页：点击底栏活动后直接展示当前所有活动 -->
+        <!-- 活动页：活动卡片入口，点击进入开业大吉 / 爆单计划详情 -->
         <template v-else-if="activeSection === 'activity'">
           <div v-if="state.activityError" class="rest-alert rest-alert--error">
             <span>活动数据读取失败：{{ state.activityError }}</span>
             <NButton size="tiny" :loading="loading || busy" @click="reload">重试</NButton>
           </div>
 
-          <!-- 开业大吉：默认折叠，展开后按星点 / 天数左右切换栏目 -->
-          <section class="rest-card activity-card">
-            <button type="button" class="activity-fold__head" @click="expandedActivities.opening = !expandedActivities.opening">
-              <span class="inline-flex items-center gap-2">
-                <span class="i-carbon-gift" />
-                <b>开业大吉</b>
-                <small v-if="opening" class="rest-muted-text">可领 {{ opening.claimableTaskCount + opening.claimableTierCount }} 项</small>
-                <small v-if="activeOpeningColumn" class="rest-muted-text">· {{ activeOpeningColumn.label }}</small>
+          <div class="rest-activity-grid">
+            <RouterLink
+              v-for="item in restaurantActivities"
+              :key="item.key"
+              :to="item.path"
+              class="rest-activity-entry"
+              :class="{ 'rest-activity-entry--inactive': !item.activity }"
+            >
+              <span class="rest-activity-entry__topline">
+                <span class="rest-activity-entry__icon"><span :class="item.icon" /></span>
+                <span class="rest-activity-entry__status" :class="{ 'is-active': !!item.activity, 'is-claimable': item.claimable > 0 }">
+                  {{ item.claimable > 0 ? `可领 ${item.claimable} 项` : item.activity ? '进行中' : '未开启' }}
+                </span>
               </span>
-              <span class="activity-fold__toggle">{{ expandedActivities.opening ? '收起' : '展开' }} <span :class="expandedActivities.opening ? 'i-carbon-chevron-up' : 'i-carbon-chevron-down'" /></span>
-            </button>
-            <section v-if="expandedActivities.opening && opening" class="activity-fold__body">
+              <strong class="rest-activity-entry__name">{{ item.name }}</strong>
+              <span class="rest-activity-entry__desc">{{ item.desc }}</span>
+              <span class="rest-activity-entry__period"><span class="i-carbon-time" />活动时间：{{ formatActivityPeriod(item.activity) }}</span>
+              <span class="rest-activity-entry__footer">
+                <span>{{ item.activity ? '查看详情' : '进入活动' }}</span>
+                <span class="i-carbon-arrow-right" />
+              </span>
+            </RouterLink>
+          </div>
+          <div v-if="!opening && !battlePass && !loading" class="rest-empty">当前没有进行中的餐厅活动</div>
+        </template>
+
+        <!-- 开业大吉详情：从活动卡片进入，按星点 / 天数左右切换栏目 -->
+        <template v-else-if="activeSection === 'opening'">
+          <div v-if="state.activityError" class="rest-alert rest-alert--error">
+            <span>活动数据读取失败：{{ state.activityError }}</span>
+            <NButton size="tiny" :loading="loading || busy" @click="reload">重试</NButton>
+          </div>
+          <div class="rest-activity-detail__head">
+            <RouterLink to="/restaurant/activity" class="rest-activity-back">
+              <span class="i-carbon-arrow-left" />活动
+            </RouterLink>
+            <div class="rest-activity-detail__title">
+              <span class="rest-kicker">餐厅活动</span>
+              <h2><span class="i-carbon-gift" />{{ opening?.title || '开业大吉' }}</h2>
+              <span class="rest-muted-text">活动时间：{{ formatActivityPeriod(opening) }}</span>
+            </div>
+            <NButton circle quaternary :loading="loading || busy" title="刷新活动" aria-label="刷新活动" @click="reload">
+              <template #icon><span class="i-carbon-renew" /></template>
+            </NButton>
+          </div>
+          <section v-if="opening" class="rest-card activity-card">
+            <section class="activity-detail__body">
               <div v-if="openingColumns.length > 1" class="activity-columns">
                 <button type="button" class="activity-columns__arrow" :disabled="activeOpeningColumn === openingColumns[0]" @click="stepOpeningColumn(-1)">‹</button>
                 <div ref="openingTabsEl" class="activity-columns__strip">
@@ -1241,21 +1698,31 @@ function markImageFailed(key: string) {
                 </div>
               </template>
             </section>
-            <div v-if="expandedActivities.opening && !opening && !loading" class="rest-empty">当前没有进行中的开业大吉活动</div>
           </section>
+          <div v-else-if="!loading" class="rest-card rest-empty">当前没有进行中的开业大吉活动</div>
+        </template>
 
-          <!-- 爆单计划：默认折叠，展开后按免费 / 进阶栏目左右切换 -->
-          <section class="rest-card activity-card battle-pass-card">
-            <button type="button" class="activity-fold__head" @click="expandedActivities.battlePass = !expandedActivities.battlePass">
-              <span class="inline-flex items-center gap-2">
-                <span class="i-carbon-growth" />
-                <b>爆单计划</b>
-                <small v-if="battlePass" class="rest-muted-text">可领 {{ battlePass.claimableCount }} 档</small>
-                <small v-if="activeBattlePassColumn" class="rest-muted-text">· {{ activeBattlePassColumn.label }}</small>
-              </span>
-              <span class="activity-fold__toggle">{{ expandedActivities.battlePass ? '收起' : '展开' }} <span :class="expandedActivities.battlePass ? 'i-carbon-chevron-up' : 'i-carbon-chevron-down'" /></span>
-            </button>
-            <section v-if="expandedActivities.battlePass && battlePass" class="activity-fold__body">
+        <!-- 爆单计划详情：从活动卡片进入，按免费 / 进阶左右切换栏目 -->
+        <template v-else-if="activeSection === 'battlePass'">
+          <div v-if="state.activityError" class="rest-alert rest-alert--error">
+            <span>活动数据读取失败：{{ state.activityError }}</span>
+            <NButton size="tiny" :loading="loading || busy" @click="reload">重试</NButton>
+          </div>
+          <div class="rest-activity-detail__head">
+            <RouterLink to="/restaurant/activity" class="rest-activity-back">
+              <span class="i-carbon-arrow-left" />活动
+            </RouterLink>
+            <div class="rest-activity-detail__title">
+              <span class="rest-kicker">餐厅活动</span>
+              <h2><span class="i-carbon-growth" />{{ battlePass?.title || '爆单计划' }}</h2>
+              <span class="rest-muted-text">活动时间：{{ formatActivityPeriod(battlePass) }}</span>
+            </div>
+            <NButton circle quaternary :loading="loading || busy" title="刷新活动" aria-label="刷新活动" @click="reload">
+              <template #icon><span class="i-carbon-renew" /></template>
+            </NButton>
+          </div>
+          <section v-if="battlePass" class="rest-card activity-card battle-pass-card">
+            <section class="activity-detail__body">
               <div v-if="battlePassColumns.length > 1" class="activity-columns">
                 <button type="button" class="activity-columns__arrow" :disabled="activeBattlePassColumn === battlePassColumns[0]" @click="stepBattlePassColumn(-1)">‹</button>
                 <div ref="battlePassTabsEl" class="activity-columns__strip">
@@ -1315,9 +1782,8 @@ function markImageFailed(key: string) {
                 </div>
               </div>
             </section>
-            <div v-if="expandedActivities.battlePass && !battlePass && !loading" class="rest-empty">当前没有进行中的爆单计划活动</div>
           </section>
-
+          <div v-else-if="!loading" class="rest-card rest-empty">当前没有进行中的爆单计划活动</div>
         </template>
 
         <!-- 任务：成长任务 / 每日任务列表与领取 -->
@@ -1355,34 +1821,42 @@ function markImageFailed(key: string) {
                       <span class="i-carbon-edit" />编辑餐厅名
                     </button>
                   </strong>
+                  <span class="ov-tile__sub">{{ state.info.createdAtMs ? `开店 ${new Date(state.info.createdAtMs).toLocaleDateString('zh-CN')}` : '营业中' }}</span>
                 </div>
                 <div class="ov-tile">
                   <span class="ov-tile__label">餐厅等级 / 经验</span>
                   <strong class="ov-tile__value">Lv.{{ career.level || state.info.level }} · {{ fmt(career.exp) }}</strong>
+                  <span class="ov-tile__sub">累计经验 {{ fmt(career.exp || state.info.exp) }}</span>
                 </div>
                 <div class="ov-tile">
                   <span class="ov-tile__label">当前菜系</span>
                   <strong class="ov-tile__value rst-cuisine-inline"><img class="rst-cuisine-logo" :src="cuisineLogo(career.cuisineId || state.cuisineId)" alt="">{{ cuisineName(career.cuisineId || state.cuisineId) }}</strong>
+                  <span class="ov-tile__sub">招牌主菜系</span>
                 </div>
                 <div class="ov-tile">
                   <span class="ov-tile__label">装潢等级 / 评分</span>
                   <strong class="ov-tile__value">Lv.{{ career.decorLevel || state.decor.level || 0 }} · {{ fmt(career.decorScore || state.decor.score) }}</strong>
+                  <span class="ov-tile__sub">装修评分 {{ fmt(career.decorScore || state.decor.score) }}</span>
                 </div>
                 <div class="ov-tile">
                   <span class="ov-tile__label">累计售出</span>
                   <strong class="ov-tile__value">{{ fmt(career.totalSold) }} 份</strong>
+                  <span class="ov-tile__sub">历史总出餐量</span>
                 </div>
                 <div class="ov-tile">
                   <span class="ov-tile__label">主餐 / 配餐售出</span>
                   <strong class="ov-tile__value">{{ fmt(career.totalMainSold) }} / {{ fmt(career.totalSideSold) }}</strong>
+                  <span class="ov-tile__sub">主菜 {{ fmt(career.totalMainSold) }} · 配餐 {{ fmt(career.totalSideSold) }}</span>
                 </div>
                 <div class="ov-tile">
                   <span class="ov-tile__label">蹭饭次数</span>
                   <strong class="ov-tile__value">{{ fmt(career.freeloadCount) }} 次</strong>
+                  <span class="ov-tile__sub">串门品尝记录</span>
                 </div>
                 <div class="ov-tile">
                   <span class="ov-tile__label">收到鲜花</span>
                   <strong class="ov-tile__value">{{ fmt(career.receivedFlowerCount) }} 朵</strong>
+                  <span class="ov-tile__sub">好友赠礼人气</span>
                 </div>
               </div>
               <div v-if="career.nextDecorLevelScore || state.decor.nextLevelScore" class="career-progress">
@@ -1450,6 +1924,8 @@ function markImageFailed(key: string) {
             <RestaurantDecorRoom
               :placements="state.layout?.placements || []"
               :owned="state.build?.owned || []"
+              :covers="state.layout?.covers || []"
+              :layout-id="state.layout?.layoutId || 0"
               :expansion="state.expansion"
               :busy="busy"
               :layout-preview="layoutPreview"
@@ -1462,31 +1938,37 @@ function markImageFailed(key: string) {
             />
             <div class="filter-bar">
               <button
-                v-for="category in ['全部', '基础设施', '摆件', '墙饰', '地毯']"
-                :key="category"
+                v-for="opt in decorFilterOptions"
+                :key="opt.key"
                 type="button"
                 class="filter-chip"
-                :class="{ 'filter-chip--active': buildCategory === category }"
-                @click="buildCategory = category"
+                :class="{ 'filter-chip--active': buildCategory === opt.key }"
+                @click="buildCategory = opt.key"
               >
-                {{ category }}
-                <small>{{ category === '全部' ? decorCatalogItems.length : decorCatalogItems.filter((i: any) => i.category === category).length }}</small>
+                {{ opt.label }}
+                <small>{{ opt.count }}</small>
               </button>
             </div>
-            <div v-if="!buildItems.length" class="rest-empty">该分类暂无家具</div>
+            <div v-if="!buildItems.length" class="rest-empty">{{ decorTab === 'skin' ? '该分类暂无皮肤' : '该分类暂无家具' }}</div>
             <div v-else class="build-grid">
-              <div v-for="item in buildItems" :key="`${item.cfgId}:${item.furnitureCfgId}`" class="build-item" :class="{ 'build-item--selected': selectedFurniture?.cfgId === item.cfgId, 'build-item--locked': isBuildLocked(item) }">
+              <div v-for="item in buildItems" :key="`${item.cfgId}:${item.furnitureCfgId}`" class="build-item" :class="{ 'build-item--selected': selectedFurniture?.furnitureCfgId === item.furnitureCfgId && selectedFurniture?.cfgId === item.cfgId, 'build-item--locked': isBuildLocked(item) }">
                 <div class="build-item__icon">
-                  <img v-if="item.hasIcon && !failedImages[`build-${item.furnitureCfgId}`]" :src="item.furnitureIcon" :alt="item.name || item.furnitureType" loading="lazy" @error="failedImages[`build-${item.furnitureCfgId}`] = true">
+                  <img v-if="item.hasIcon && buildItemIconSrc(item)" :src="buildItemIconSrc(item)" :alt="item.name || item.furnitureType" loading="lazy" @error="onBuildItemIconError(item)">
                   <span v-else>🪑</span>
+                  <span v-if="item.iconFallback && item.skinTheme" class="build-item__theme">{{ item.skinTheme }}</span>
                 </div>
                 <div class="build-item__body">
                   <b>{{ item.name || item.furnitureType }} <small v-if="!item.name">#{{ item.furnitureCfgId }}</small></b>
-                  <div class="rest-muted-text">{{ item.category }} · {{ fmt(item.price) }} 美食金币</div>
-                  <div class="rest-muted-text">拥有 {{ item.owned }} / 上限 {{ item.limit }} · {{ item.isSkin ? '皮肤' : item.furnitureType }} · {{ isBuildLocked(item) ? lockText(item) : '已解锁' }}</div>
+                  <div class="rest-muted-text">
+                    {{ item.category }} · {{ item.isSkin && item.owned > 0 ? '已拥有' : `${fmt(item.price)} 美食金币` }}
+                  </div>
+                  <div class="rest-muted-text">
+                    <template v-if="item.isSkin">{{ item.furnitureType }}皮肤 · {{ item.owned > 0 ? '可直接使用' : (isBuildLocked(item) ? lockText(item) : '可购买换肤') }}</template>
+                    <template v-else>拥有 {{ item.owned }} / 上限 {{ item.limit }} · {{ item.furnitureType }} · {{ isBuildLocked(item) ? lockText(item) : '已解锁' }}</template>
+                  </div>
                 </div>
                 <NButton size="tiny" :disabled="isBuildLocked(item)" @click="chooseFurniture(item)">
-                  {{ isBuildLocked(item) ? lockText(item) : '摆放' }}
+                  {{ isBuildLocked(item) ? lockText(item) : (item.isSkin ? '换肤' : '摆放') }}
                 </NButton>
               </div>
             </div>
@@ -1512,11 +1994,11 @@ function markImageFailed(key: string) {
               <img class="dish-icon dish-icon--sm" :src="d.dish.icon" :alt="d.dish.name">
               <div class="study-banner__body">
                 <b>在 {{ d.hostName }} 的餐厅偷师「<span class="rest-dish-name">{{ d.dish.name }}<span v-if="Number(d.dish.level) > 0" class="recipe-level-chip">Lv.{{ d.dish.level }}</span></span>」</b>
-                <div class="rest-muted-text">剩余 {{ fmtRemaining(dispatchRemaining(d)) }} · 已获得熟练度 {{ d.gainedMastery }}/{{ d.targetMastery }}</div>
+                <div class="rest-muted-text">{{ dispatchStatusText(d) }} · 已积累熟练度 {{ d.pendingMastery }}/{{ d.targetMastery }}</div>
                 <div class="decor-progress__bar"><div :style="{ width: `${dispatchProgress(d)}%` }" /></div>
               </div>
               <div class="study-banner__actions">
-                <NButton size="tiny" :loading="busy" @click="recallStudy(d)">召回</NButton>
+                <NButton size="tiny" :type="dispatchTuition(d) ? 'primary' : 'default'" :loading="busy" @click="recallStudy(d)">{{ dispatchTuition(d) ? '缴学费结算' : '召回' }}</NButton>
                 <NButton size="tiny" @click="detailDish = d.dish">查看</NButton>
               </div>
             </div>
@@ -1666,9 +2148,9 @@ function markImageFailed(key: string) {
         <template v-else-if="activeSection === 'warehouse'">
           <section class="rest-card">
             <div class="rest-card__head">
-              <h3 class="rest-card__title">餐厅仓库 <small>{{ state.bag.usedSlots }}/{{ state.bag.capacity || '—' }} 格 · {{ warehouseItems.length }} 种道具</small></h3>
+              <h3 class="rest-card__title">餐厅仓库 <small>{{ liveBag?.usedSlots ?? state.bag.usedSlots }}/{{ liveBag?.capacity ?? state.bag.capacity ?? '—' }} 格 · {{ warehouseItems.length }} 种道具</small></h3>
               <div class="flex items-center gap-2">
-                <span class="rest-tag">实时数量 · 官方说明</span>
+                <span class="rest-tag">{{ bagLoading ? '正在同步实时数量…' : '实时数量' }}</span>
                 <NButton size="tiny" :loading="bagLoading" title="刷新实时数量" @click="loadLiveBag">
                   <template #icon><span class="i-carbon-renew" /></template>
                 </NButton>
@@ -1707,7 +2189,7 @@ function markImageFailed(key: string) {
             <div v-if="!state.friends.length" class="rest-empty">未读取到好友列表，无法放置互动道具</div>
             <div v-else class="flex flex-wrap items-center gap-2">
               <select v-model="useTargetGid" class="rst-select">
-                <option v-for="f in state.friends" :key="f.gid" :value="f.gid">{{ f.name }}（{{ f.gid }}）</option>
+                <option v-for="f in sortedFriends" :key="f.gid" :value="f.gid" :disabled="!isFriendRestaurantOpened(f)">{{ friendOptionLabel(f) }}</option>
               </select>
               <NButton size="small" type="primary" :loading="useTargetBusy || busy" @click="confirmUseItem">确认使用 ×1</NButton>
             </div>
@@ -1809,8 +2291,11 @@ function markImageFailed(key: string) {
         <template v-else-if="activeSection === 'work'">
           <section class="rest-grid">
             <div class="rest-card rest-card--staff">
-              <h3 class="rest-card__title">店铺员工 <small>{{ state.employees.length }}/{{ state.employ.capacity || '—' }}</small></h3>
-              <div v-if="state.employ.slots?.length" class="rest-muted-text">岗位配额：{{ state.employ.slots.map((q: any) => `${q.roleName} ${q.count}/${q.max}`).join(' · ') }}</div>
+              <div class="rest-card__head">
+                <h3 class="rest-card__title">店铺员工 <small>{{ state.employees.length }}/{{ state.employ.capacity || '—' }}</small></h3>
+                <NButton size="small" :loading="busy" :disabled="!state.employees.length" @click="rebalanceStaffJobs">按配比调整岗位</NButton>
+              </div>
+              <div v-if="state.employ.slots?.length" class="rest-muted-text">岗位配额：{{ state.employ.slots.map((q: any) => `${q.roleName} ${q.count}/${q.max > 0 ? q.max : '不限'}`).join(' · ') }}</div>
               <div v-if="!state.employees.length" class="rest-empty">暂无员工，可在下方人才市场雇佣</div>
               <div v-for="employee in state.employees" :key="employee.id || employee.instanceId" class="employee-row">
                 <img
@@ -1823,7 +2308,19 @@ function markImageFailed(key: string) {
                 <div v-else class="employee-avatar">{{ avatarInitial(employee.name) }}</div>
                 <div class="employee-row__body">
                   <b>{{ employee.name }}</b>
-                  <span class="rest-tag">{{ employee.roleName }}</span>
+                  <select
+                    v-if="hasStaffEmploymentId(employee)"
+                    class="employee-role-select"
+                    :value="employee.role"
+                    :disabled="busy || employee.expired || employee.canChangeJob === false"
+                    :title="employee.canChangeJob === false ? '该员工当前不可调整岗位' : '调整岗位'"
+                    @change="changeStaffJob(employee, $event)"
+                  >
+                    <option :value="1">厨师</option>
+                    <option :value="2">服务员</option>
+                    <option :value="3">安保</option>
+                  </select>
+                  <span v-else class="rest-tag">{{ employee.roleName }}</span>
                   <span v-if="employee.sourceName" class="rest-tag rest-tag--muted">{{ employee.sourceName }}</span>
                   <span v-for="b in employee.buffs || []" :key="`${employee.id}:${b.cfgId}:${b.type}`" class="rest-tag rest-tag--muted">{{ b.name }}</span>
                   <div class="rest-muted-text">{{ employee.expireAt ? `到期：${fmtSec(employee.expireAt)}` : '长期雇佣' }}</div>
@@ -1858,8 +2355,10 @@ function markImageFailed(key: string) {
                 </div>
                 <div class="rest-actions">
                   <NButton size="small" :loading="busy" @click="previewResign(state.employ.selfJob)">辞职</NButton>
-                  <NButton size="small" type="primary" :loading="busy" @click="startTrustCheck(state.employ.selfJob)">互动</NButton>
-                  <select v-model.number="trustOption" class="trust-option" aria-label="互动选项">
+                  <NButton size="small" type="primary" :loading="busy" :disabled="loading" @click="startTrustCheck(state.employ.selfJob)">
+                    {{ canReviewTrustCheck ? '查看互动' : '发起互动' }}
+                  </NButton>
+                  <select v-if="!canReviewTrustCheck" v-model.number="trustOption" class="trust-option" aria-label="互动选项">
                     <option :value="1">互动方式 1</option>
                     <option :value="2">互动方式 2</option>
                     <option :value="3">互动方式 3</option>
@@ -1903,7 +2402,7 @@ function markImageFailed(key: string) {
                   </div>
                 </div>
                 <div v-if="candidate.hireable" class="candidate-card__hire">
-                  <select :value="hireRoles[candidate.staffCfgId] ?? candidate.workingJob ?? 2" @change="hireRoles[candidate.staffCfgId] = Number(($event.target as HTMLSelectElement).value)">
+                  <select :value="hireRoles[candidateRoleKey(candidate)] ?? defaultCandidateRole(candidate)" @change="hireRoles[candidateRoleKey(candidate)] = Number(($event.target as HTMLSelectElement).value)">
                     <option :value="1">厨师</option>
                     <option :value="2">服务员</option>
                     <option :value="3">安保</option>
@@ -1943,8 +2442,8 @@ function markImageFailed(key: string) {
           <section class="rest-card friend-hero">
             <div>
               <div class="rest-kicker">好友餐厅</div>
-              <h3 class="rest-card__title">串门、打扫与偷师 <small>{{ state.friends.length }} 位农场好友</small></h3>
-              <p class="rest-muted-text">点击「查看餐厅」会进入好友餐厅读取装修、员工和可偷师菜谱；点击「帮忙打扫」会进入好友餐厅清理垃圾并获得奖励。</p>
+              <h3 class="rest-card__title">串门、打扫与偷师 <small>{{ state.friends.length }} 位好友 · {{ openedFriendCount }} 位已开启餐厅</small></h3>
+              <p class="rest-muted-text">按餐厅等级从高到低排序，未开启餐厅的好友显示在最后。点击「查看餐厅」会进入好友餐厅读取装修、员工和可偷师菜谱；点击「帮忙打扫」会进入好友餐厅清理垃圾并获得奖励。</p>
             </div>
             <img src="/restaurant-assets/ui/icon-clean.png" alt="打扫" class="friend-hero__icon">
           </section>
@@ -1993,21 +2492,28 @@ function markImageFailed(key: string) {
           </section>
 
           <section class="rest-card">
-            <h3 class="rest-card__title">我的好友 <small>{{ state.friends.length }} 位</small></h3>
+            <h3 class="rest-card__title">我的好友 <small>{{ state.friends.length }} 位 · 已开启 {{ openedFriendCount }} 位</small></h3>
             <div v-if="!state.friends.length" class="rest-empty">好友列表尚未同步，请先到农场「好友」页刷新一次好友列表</div>
             <div class="friend-grid">
-              <div v-for="friend in state.friends" :key="friend.gid" class="friend-card">
+              <div v-for="friend in sortedFriends" :key="friend.gid" class="friend-card" :class="{ 'friend-card--closed': !isFriendRestaurantOpened(friend) }">
                 <img v-if="friend.avatarUrl && !failedAvatars[friend.gid]" :src="friend.avatarUrl" :alt="friend.name" class="friend-card__avatar" @error="failedAvatars[friend.gid] = true">
                 <div v-else class="friend-card__avatar friend-card__avatar--fallback">{{ friendInitial(friend) }}</div>
                 <div class="friend-card__body">
                   <b>{{ friend.name }}</b>
-                  <div class="rest-muted-text">农场 Lv.{{ friend.level || '—' }}</div>
+                  <div v-if="isFriendRestaurantOpened(friend)" class="rest-muted-text friend-card__shop">
+                    <span>餐厅 Lv.{{ friend.restaurantLevel || '—' }}<span v-if="friend.restaurantName"> · {{ friend.restaurantName }}</span></span>
+                    <span v-if="friendCuisineName(friend)" class="rest-tag friend-card__cuisine">
+                      <img class="rst-cuisine-logo" :src="cuisineLogo(friend.restaurantCuisineId)" alt="">{{ friendCuisineName(friend) }}
+                    </span>
+                  </div>
+                  <div v-else class="rest-muted-text"><span class="rest-tag rest-tag--muted">未开启餐厅</span></div>
+                  <div class="rest-muted-text friend-card__farm">农场 Lv.{{ friend.level || '—' }}</div>
                   <span v-if="friend.closeFriendLevel" class="rest-tag">密友 Lv.{{ friend.closeFriendLevel }}</span>
                   <span v-else class="rest-tag rest-tag--muted">普通好友</span>
                 </div>
                 <div class="friend-card__actions">
-                  <NButton size="tiny" :loading="busy" @click="visitFriend(friend)">查看餐厅</NButton>
-                  <NButton size="tiny" :loading="busy" @click="cleanFriend(friend)">
+                  <NButton size="tiny" :disabled="!isFriendRestaurantOpened(friend)" :loading="busy" @click="visitFriend(friend)">查看餐厅</NButton>
+                  <NButton size="tiny" :disabled="!isFriendRestaurantOpened(friend)" :loading="busy" @click="cleanFriend(friend)">
                     <img src="/restaurant-assets/ui/icon-clean.png" alt="" class="btn-icon">帮忙打扫
                   </NButton>
                 </div>
@@ -2033,24 +2539,28 @@ function markImageFailed(key: string) {
       </div>
 
       <!-- 互动（信任检查）面板 -->
-      <div v-if="trustCheck" class="dish-modal" @click.self="trustCheck = null">
+      <div v-if="showTrustCheck && trustCheck" class="dish-modal" @click.self="showTrustCheck = false">
         <div class="dish-modal__panel">
           <div class="dish-modal__head">
             <h3>员工互动</h3>
-            <button type="button" class="link-btn" @click="trustCheck = null">关闭</button>
+            <button type="button" class="link-btn" @click="showTrustCheck = false">
+              关闭
+            </button>
           </div>
           <p class="rest-muted-text">「{{ trustCheck.shopName || '当前兼职' }}」· 互动 #{{ trustCheck.checkId }} · 截止 {{ fmtSec(trustCheck.deadlineAt) }}</p>
           <div class="info-list info-list--compact">
-            <div><span>发起方选项</span><b>{{ trustCheck.senderOption || '—' }}</b></div>
-            <div><span>接收方选项</span><b>{{ trustCheck.receiverOption || '待回应' }}</b></div>
-            <div><span>下一步</span><b>{{ trustCheck.nextAction || '已完成' }}</b></div>
+            <div><span>我的选择</span><b>{{ trustCheck.senderOption || '—' }}</b></div>
+            <div v-if="trustCheck.receiverOption">
+              <span>对方选择</span><b>{{ trustCheck.receiverOption }}</b>
+            </div>
+            <div><span>互动状态</span><b role="status">{{ trustStatus }}</b></div>
           </div>
           <div v-if="trustCheck.hasUnreadResult" class="rest-actions">
             <NButton size="small" :loading="busy" @click="markTrustCheckViewed">标记结果已读</NButton>
           </div>
-          <div v-else class="rest-actions">
-            <NButton v-for="opt in [1, 2, 3]" :key="`decide-${opt}`" size="small" type="primary" :loading="busy" @click="decideTrustCheck(opt)">选择 {{ opt }}</NButton>
-          </div>
+          <p v-else-if="canReviewTrustCheck" class="rest-muted-text">
+            你是发起方，无需再次选择。此处显示发起时的回执，最新结果请在游戏内查看。
+          </p>
         </div>
       </div>
 
@@ -2335,9 +2845,14 @@ function markImageFailed(key: string) {
 .study-candidate__body { flex: 1 1 auto; min-width: 0; }
 .friend-grid { grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
 .friend-card { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px; border: 1px solid var(--rest-line); border-radius: 14px; background: #fffaf2; }
+.friend-card--closed { background: #f7f4ee; opacity: 0.78; }
 .friend-card__avatar { width: 44px; height: 44px; flex: 0 0 auto; border-radius: 50%; object-fit: cover; }
 .friend-card__avatar--fallback { display: grid; place-items: center; background: linear-gradient(145deg, #f8c47b, #d97932); color: #fff; font-weight: 700; }
-.friend-card__body { flex: 1 1 110px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.friend-card__body { flex: 1 1 110px; min-width: 0; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.friend-card__farm { font-size: 11px; opacity: 0.75; }
+.friend-card__shop { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.friend-card__cuisine { display: inline-flex; align-items: center; gap: 2px; padding: 1px 6px; background: #ffeed8; color: #a95717; font-size: 11px; font-weight: 600; }
+.friend-card__cuisine .rst-cuisine-logo { width: 14px; height: 14px; margin-right: 0; vertical-align: 0; }
 .friend-card__actions { display: flex; gap: 6px; flex-wrap: wrap; width: 100%; }
 .btn-icon { width: 15px; height: 15px; margin-right: 2px; vertical-align: -2px; object-fit: contain; }
 
@@ -2423,21 +2938,62 @@ function markImageFailed(key: string) {
 .career-dish img { width: 30px; height: 30px; flex: none; object-fit: contain; }
 .career-dish__name { min-width: 0; flex: 1; overflow: hidden; color: #4b2e18; text-overflow: ellipsis; white-space: nowrap; }
 .career-dish b { color: #b06220; font-variant-numeric: tabular-nums; }
-.activity-fold__head {
+.rest-activity-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.rest-activity-entry {
   display: flex;
-  width: 100%;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 8px;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
+  padding: 14px;
+  border: 1px solid #f1dfcb;
+  border-radius: 16px;
+  background: linear-gradient(150deg, #fffdf8, #fff5e7);
   color: #4b2e18;
-  font-size: 15px;
-  text-align: left;
+  text-decoration: none;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.activity-fold__toggle { display: inline-flex; align-items: center; gap: 4px; flex: none; color: #b06220; font-size: 12px; font-weight: 500; }
-.activity-fold__body { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; border-top: 1px solid #f1dfcb; }
+.rest-activity-entry:hover { transform: translateY(-1px); border-color: #e8a25f; box-shadow: 0 8px 22px rgba(224, 122, 58, 0.12); }
+.rest-activity-entry--inactive { opacity: 0.72; }
+.rest-activity-entry__topline { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rest-activity-entry__icon {
+  display: inline-grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 13px;
+  background: linear-gradient(145deg, #fff0d8, #ffe0b5);
+  color: #c46a1f;
+  font-size: 22px;
+}
+.rest-activity-entry__status { padding: 3px 9px; border-radius: 999px; background: #f4e8d7; color: #8a6b50; font-size: 12px; font-weight: 600; }
+.rest-activity-entry__status.is-active { background: #eaf6ee; color: #2b7a4b; }
+.rest-activity-entry__status.is-claimable { background: #fff0d9; color: #b06220; }
+.rest-activity-entry__name { font-size: 17px; line-height: 1.3; }
+.rest-activity-entry__desc { color: #7d5b3d; font-size: 13px; line-height: 1.5; }
+.rest-activity-entry__period { display: inline-flex; align-items: center; gap: 5px; color: #8a6b50; font-size: 12px; font-variant-numeric: tabular-nums; }
+.rest-activity-entry__period .i-carbon-time { width: 14px; height: 14px; flex: none; }
+.rest-activity-entry__footer { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: 4px; color: #b06220; font-size: 12px; font-weight: 600; }
+.rest-activity-detail__head { display: flex; align-items: flex-start; gap: 10px; }
+.rest-activity-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-top: 2px;
+  padding: 6px 10px;
+  border: 1px solid #f1dfcb;
+  border-radius: 999px;
+  background: #fffaf2;
+  color: #7d5b3d;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.rest-activity-back:hover { border-color: #e8a25f; color: #8b4a17; }
+.rest-activity-detail__title { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+.rest-activity-detail__title h2 { display: flex; align-items: center; gap: 6px; margin: 0; color: #4b2e18; font-size: 18px; font-weight: 650; }
+.rest-activity-detail__title h2 .i-carbon-gift,
+.rest-activity-detail__title h2 .i-carbon-growth { width: 18px; height: 18px; color: #c46a1f; }
+.activity-detail__body { display: flex; flex-direction: column; gap: 12px; }
 .activity-columns { display: flex; align-items: stretch; gap: 6px; min-width: 0; }
 .activity-columns__arrow { width: 28px; flex: none; border: 1px solid #f1dfcb; border-radius: 9px; background: #fff8ee; color: #9c6330; font-size: 18px; line-height: 1; cursor: pointer; }
 .activity-columns__arrow:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -2456,5 +3012,47 @@ function markImageFailed(key: string) {
 .warehouse-item__desc { margin: 0; color: #6b4f3a; font-size: 12px; line-height: 1.5; }
 .warehouse-item__effect { margin: 0; color: #8a6b50; font-size: 11px; line-height: 1.4; }
 .warehouse-item__actions { display: flex; align-items: center; justify-content: flex-end; margin-top: auto; }
+.ov-exp-stack { display: flex; flex-direction: column; gap: 10px; }
+.ov-exp__title { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--rest-ink); }
+.ov-exp__icon { width: 15px; height: 15px; object-fit: contain; }
+.ov-exp__bar--level { background: linear-gradient(90deg, #f3b24c, #d97932); }
+.ov-exp__bar--decor { background: linear-gradient(90deg, #5c9fd0, #3f8f5b); }
+.ov-exp__bar--pending {
+  opacity: 0.45;
+  background: repeating-linear-gradient(-45deg, rgba(217, 121, 50, 0.55) 0 8px, rgba(243, 178, 76, 0.25) 8px 16px);
+}
+.ov-forecast-strip {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  padding: 8px 10px; border-radius: 12px;
+  background: var(--ui-surface-soft); border: 1px solid var(--rest-line);
+}
+.ov-forecast-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 8px; border-radius: 999px;
+  background: var(--rest-card); border: 1px solid var(--rest-line);
+  color: var(--rest-ink); font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.ov-forecast-chip img { width: 14px; height: 14px; object-fit: contain; }
+.ov-forecast-chip--muted { color: #8a6b50; font-weight: 500; }
+.ov-tile--rich {
+  --tile-accent: #d97932;
+  --tile-tint: rgba(217, 121, 50, 0.14);
+  border: 1px solid var(--rest-line);
+  background: linear-gradient(150deg, var(--rest-card), #fbf3e7);
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+.ov-tile--rich:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--tile-accent) 38%, var(--rest-line)); }
+.ov-tile--amber { --tile-accent: #d97932; --tile-tint: rgba(241, 160, 77, 0.18); }
+.ov-tile--sky { --tile-accent: #3b82f6; --tile-tint: rgba(59, 130, 246, 0.15); }
+.ov-tile--orange { --tile-accent: #ea580c; --tile-tint: rgba(234, 88, 12, 0.15); }
+.ov-tile--emerald { --tile-accent: #2f8f5b; --tile-tint: rgba(47, 143, 91, 0.16); }
+.ov-tile--teal { --tile-accent: #0d9488; --tile-tint: rgba(13, 148, 136, 0.15); }
+.ov-tile--violet { --tile-accent: #7c3aed; --tile-tint: rgba(124, 58, 237, 0.15); }
+.ov-tile__badge {
+  display: inline-grid; width: 22px; height: 22px; place-items: center;
+  border-radius: 7px; background: var(--tile-tint); color: var(--tile-accent); font-size: 13px;
+}
+.ov-tile__sub { color: var(--ui-muted); font-size: 11px; line-height: 1.4; }
+.employee-role-select { height: 26px; padding: 0 6px; border: 1px solid var(--rest-line); border-radius: 8px; background: #fff; color: var(--rest-ink); font-size: 12px; font-weight: 600; }
 .rst-select { max-width: 260px; height: 32px; padding: 0 8px; border: 1px solid #e6cfb4; border-radius: 8px; background: #fff; color: #4b2e18; font-size: 13px; }
 </style>

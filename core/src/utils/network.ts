@@ -23,7 +23,9 @@ const {
     isGatewayIdleForLowPriority,
 } = require('./low-priority-gate');
 const {
+    businessPacingWaitMs,
     describeRequestClassMarker,
+    isBusinessPacedClass,
     isClassQueueFull,
     maxQueuedForClass,
     resolveRequestClass,
@@ -137,6 +139,42 @@ let currentConnection: ConnectionContext | null = null;
 let nextConnectionId = 1;
 let clientSeq: number = 1;
 let serverSeq: number = 0;
+
+interface SentRequestTrace {
+    seq: number;
+    method: string;
+    sentAt: number;
+    repliedAt?: number;
+    replyCode?: number;
+}
+// 最近已发出的请求轨迹：断流时直接看服务端是在哪一条请求之后停止回包。
+const RECENT_SENT_TRACE_LIMIT = 40;
+const recentSentTraces: SentRequestTrace[] = [];
+const sentTraceBySeq = new Map<number, SentRequestTrace>();
+function recordSentTrace(seq: number, method: string): void {
+    const entry: SentRequestTrace = { seq, method, sentAt: performance.now() };
+    recentSentTraces.push(entry);
+    sentTraceBySeq.set(seq, entry);
+    while (recentSentTraces.length > RECENT_SENT_TRACE_LIMIT) {
+        const removed = recentSentTraces.shift();
+        if (removed) sentTraceBySeq.delete(removed.seq);
+    }
+}
+function markTraceReplied(seq: number, errorCode: number): void {
+    const entry = sentTraceBySeq.get(seq);
+    if (!entry) return;
+    entry.repliedAt = performance.now();
+    entry.replyCode = errorCode;
+}
+function formatRecentSentRequests(limit: number = 10): string {
+    const now = performance.now();
+    if (recentSentTraces.length === 0) return 'none';
+    return recentSentTraces.slice(-limit).map(entry => {
+        const waited = ((entry.repliedAt ?? now) - entry.sentAt) / 1000;
+        if (entry.repliedAt === undefined) return `${entry.method}#${entry.seq}@${waited.toFixed(1)}s未回`;
+        return `${entry.method}#${entry.seq}@${waited.toFixed(1)}s${entry.replyCode ? `!${entry.replyCode}` : ''}`;
+    }).join(', ');
+}
 const pendingCallbacks = new Map<number, PendingRequest>();
 const requestQueue: QueuedRequest[] = [];
 // Gateway 是单连接复用，并发预算与班次优先级全部集中在 utils/request-priority.ts。
@@ -145,6 +183,7 @@ const MAX_DESCRIBED_PENDING_REQUESTS = 6;
 let nextRequestId = 1;
 let wsErrorState = { code: 0, at: 0, message: '' };
 let lastRequestPressureLogAt = 0;
+let lastBusinessSentMono = 0;
 const networkScheduler = createScheduler('network');
 const gatewayTokens = new GatewayTokenProvider();
 let lastHeartbeatMono = performance.now();
@@ -236,20 +275,26 @@ async function waitForGatewayIdle(
  * 挑出下一个可发送的请求。分层与容量规则全部在 utils/request-priority.ts 里，
  * 这里只负责清掉已结算的队列项、把选中项摘出来。
  */
-function takeDispatchableRequest(): QueuedRequest | null {
+function takeDispatchableRequest(): { request?: QueuedRequest; waitMs?: number } {
     for (let index = requestQueue.length - 1; index >= 0; index--) {
         if (requestQueue[index].settled) requestQueue.splice(index, 1);
     }
-    if (requestQueue.length === 0) return null;
+    if (requestQueue.length === 0) return {};
     const index = selectDispatchIndex(requestQueue, Array.from(pendingCallbacks.values()), performance.now());
-    if (index < 0) return null;
-    return requestQueue.splice(index, 1)[0];
+    if (index < 0) return {};
+    const candidate = requestQueue[index];
+    const waitMs = businessPacingWaitMs(candidate.requestClass, lastBusinessSentMono, performance.now());
+    if (waitMs > 0) return { waitMs };
+    return { request: requestQueue.splice(index, 1)[0] };
 }
 
 function drainRequestQueue(): void {
     while (requestQueue.length > 0) {
-        const request = takeDispatchableRequest();
-        if (!request) break;
+        const { request, waitMs } = takeDispatchableRequest();
+        if (!request) {
+            if (waitMs) networkScheduler.setTimeoutTask('business_pace', waitMs, () => drainRequestQueue());
+            break;
+        }
 
         if (!isCurrentConnection(request.context) || request.context.phase !== 'online') {
             settleQueuedRequest(request, new Error(`连接未打开: ${request.methodName}`));
@@ -258,6 +303,7 @@ function drainRequestQueue(): void {
 
         const seq = clientSeq;
         request.seq = seq;
+        if (isBusinessPacedClass(request.requestClass)) lastBusinessSentMono = performance.now();
         const pending: PendingRequest | undefined = request.expectReply ? {
             serviceName: request.serviceName,
             methodName: request.methodName,
@@ -457,6 +503,7 @@ async function sendMsg(context: ConnectionContext, serviceName: string, methodNa
         if (blocked) throw blocked;
         try {
             context.socket.send(encoded);
+            recordSentTrace(seq, methodName);
             hooks?.onSent?.();
         } catch (err: any) {
             if (pending) {
@@ -603,6 +650,7 @@ function handleMessage(data: Buffer): void {
         if (msgType === 2) {
             const errorCode = toNum(meta.error_code);
             const clientSeqVal = toNum(meta.client_seq);
+            markTraceReplied(clientSeqVal, errorCode);
 
             const pending = pendingCallbacks.get(clientSeqVal);
             const expectedError = !!pending && pending.expectedErrorCodes.has(errorCode);
@@ -1136,7 +1184,9 @@ function startHeartbeat(context: ConnectionContext): void {
                 '心跳',
                 `心跳未响应 (miss=${heartbeatMissCount}/${MAX_HEARTBEAT_MISSES}, `
                 + `heartbeat=${Math.round(heartbeatSilenceMs / 1000)}s, inbound=${Math.round(inboundSilenceMs / 1000)}s, `
-                + `pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()})`,
+                + `pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()}, `
+                + `最近出站[${formatRecentSentRequests(10)}])`,
+                { gid: userState.gid },
             );
             if (!shouldTerminateForHeartbeat(heartbeatMissCount, inboundSilenceMs)) return;
 
@@ -1158,8 +1208,11 @@ interface DisconnectDetails {
 
 function clearNetworkRuntime(reason: string): void {
     rejectAllQueuedRequests(`请求已中断: ${reason}`);
+    recentSentTraces.length = 0;
+    sentTraceBySeq.clear();
     rejectAllPendingRequests(`请求已中断: ${reason}`);
     networkScheduler.clearAll();
+    lastBusinessSentMono = 0;
     stopAceRuntime(true);
     gatewayTokens.clear();
     invalidateLandForecast();

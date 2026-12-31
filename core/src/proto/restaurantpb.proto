@@ -370,6 +370,15 @@ message HireStaffResponse {
     corepb.Item total_cost = 2;
 }
 
+message ChangeStaffJobRequest {
+    int64 employment_id = 1;
+    int32 job = 2;
+}
+
+message ChangeStaffJobResponse {
+    Staff staff = 1;
+}
+
 message PreviewDismissStaffRequest {
     int64 employment_id = 1;
 }
@@ -741,6 +750,16 @@ message RecallStudyReply {
     int32 end_reason = 1;
     int64 learned_sec = 2;
     StudyGainResult gain_result = 3;
+}
+
+message PayStudyTuitionRequest {
+    int64 dispatch_id = 1;
+}
+
+message PayStudyTuitionReply {
+    corepb.Item cost = 1;
+    StudyGainResult gain_result = 2;
+    int64 abandoned_proficiency = 3;
 }
 
 message StudyDispatchView {
