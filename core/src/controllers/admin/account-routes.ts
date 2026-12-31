@@ -22,6 +22,17 @@ const {
     resolveAccId,
 } = require('./middleware');
 
+/** 账号 Code 自动监听：聚合微信凭证到期与 QQ 掉线日志，给出每账号的补 Code 状态。 */
+function buildProviderCodeHealth(ctx: AdminContext): any {
+    const { buildCodeHealthSnapshot } = require('../../services/code-watch');
+    const accounts = ctx.provider.getAccounts().accounts || [];
+    const rawLogs = ctx.provider.getAccountLogs ? ctx.provider.getAccountLogs(200) : [];
+    return buildCodeHealthSnapshot(accounts, {
+        accountLogs: Array.isArray(rawLogs) ? rawLogs : [],
+        isAccountRunning: (id: string) => !!(ctx.provider.isAccountRunning && ctx.provider.isAccountRunning(id)),
+    });
+}
+
 function mountAccountRoutes(app: Application, ctx: AdminContext): void {
 
     // API: 账号管理
@@ -29,6 +40,15 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         try {
             const data = ctx.provider.getAccounts();
             res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
+    // API: Code 自动监听快照（账号管理页 10 秒轮询；路由必须在 :id 之前注册）
+    app.get('/api/accounts/code-health', (_req: Request, res: Response) => {
+        try {
+            res.json({ ok: true, data: buildProviderCodeHealth(ctx) });
         } catch (e: any) {
             handleApiError(res, e);
         }

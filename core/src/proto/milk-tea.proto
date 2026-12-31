@@ -501,8 +501,10 @@ message GrowthFundPendingGift {
 
 message GrowthFundGroupGift {
     int32 gift_rule_id = 1;
-    int32 field_2 = 2;  // 1.19.0.8 实测新增
-    int32 coupon_cost = 3;
+    // 1.19.0.10 实测 f2/f3 为 length-delimited（wire type 2），
+    // 原先按 int32 解码会抛 index out of range，导致整个 field 122 growth_fund 失败并降级。
+    bytes field_2 = 2;
+    bytes coupon_cost = 3;
 }
 
 message GrowthFundClaimReq {
