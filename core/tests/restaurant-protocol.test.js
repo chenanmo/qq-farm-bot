@@ -364,3 +364,23 @@ test('BuildRedDot 的皮肤 ID 是 64 位（11 位十进制），uint32 会抛 i
     assert.deepEqual(dot.unlocked_furniture_ids.map(String), furnitureIds);
     assert.deepEqual(dot.unlocked_skin_ids.map(String), skinIds);
 });
+
+test('活动子字段 122 growth_fund 的 f13 gift_rules 支持 wire2 新格式', async () => {
+    const root = new protobuf.Root();
+    await root.load([path.join(__dirname, '../src/proto/milk-tea.proto')], { keepCase: true });
+    const GrowthFund = root.lookupType('gamepb.activitypb.ActivityBodyGrowthFund');
+    const GroupGift = root.lookupType('gamepb.activitypb.GrowthFundGroupGift');
+    const sub = Buffer.concat([
+        Buffer.from([0x08, 0x00]),                         // gift_rule_id = 0
+        Buffer.from([0x12, 0x03, 0x61, 0x62, 0x63]),       // field_2 = bytes "abc"
+        Buffer.from([0x1a, 0x02, 0x68, 0x69]),             // coupon_cost = bytes "hi"
+    ]);
+    assert.equal(sub.length, 11);
+    const raw = Buffer.concat([Buffer.from([0x6a, sub.length]), sub]); // f13 w2
+    const decoded = GrowthFund.decode(raw);
+    assert.equal(decoded.gift_rules.length, 1);
+    assert.equal(decoded.gift_rules[0].gift_rule_id, 0);
+    assert.equal(Buffer.from(decoded.gift_rules[0].field_2).toString(), 'abc');
+    assert.equal(Buffer.from(decoded.gift_rules[0].coupon_cost).toString(), 'hi');
+    assert.equal(GroupGift.decode(sub).gift_rule_id, 0);
+});
