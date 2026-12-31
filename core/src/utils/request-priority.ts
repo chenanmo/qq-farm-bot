@@ -63,6 +63,16 @@ const MAX_QUEUED_BY_CLASS: Readonly<Record<RequestClass, number>> = {
 /** 排队超过这个时长的低优先班次会被提升，防止被高优先班次持续插队饿死。 */
 const CLASS_STARVATION_MS = 4000;
 
+/**
+ * 业务请求的最小发送间隔。
+ * 后台请求在途上限为 1 时仍可能以 20+/s 的速度连续发送短请求，前台面板批量刷新
+ * （例如餐厅每次读取都进出场景）也会在客户端直接冲到 10+/s；服务端会把这种突发流量
+ * 当成异常并静默停止回包。这里对除心跳/ACE 外的所有业务请求统一节流，且在做网络分发、
+ * 分配 client_seq 之前等待，避免并发等待造成已经编码的帧与序号乱序。
+ */
+const BACKGROUND_PACING_MS = 200;
+const BUSINESS_PACING_MS = BACKGROUND_PACING_MS;
+
 /** 队列压力日志里用的班次标记。 */
 const REQUEST_CLASS_MARKER: Readonly<Record<RequestClass, string>> = {
     critical: '!',
@@ -239,6 +249,32 @@ function isClassQueueFull(queue: readonly DispatchCandidate[], requestClass: any
     return countQueuedByClass(queue, requestClass) >= maxQueuedForClass(requestClass);
 }
 
+function isBackgroundPacedClass(requestClass: any): boolean {
+    const cls = normalizeRequestClass(requestClass);
+    return cls === 'farm' || cls === 'friend' || cls === 'background';
+}
+
+/** 除心跳/ACE（critical）外，所有业务班次共用同一个最小发送间隔，防止前台突发把连接打挂。 */
+function isBusinessPacedClass(requestClass: any): boolean {
+    return normalizeRequestClass(requestClass) !== 'critical';
+}
+
+/** 距离上一条后台请求允许发送还需要等待的毫秒数；0 表示可以立即发送。 */
+function backgroundPacingWaitMs(requestClass: any, lastSentMono: number, nowMono: number): number {
+    if (!isBackgroundPacedClass(requestClass)) return 0;
+    if (!Number.isFinite(lastSentMono) || lastSentMono <= 0) return 0;
+    const readyAt = lastSentMono + BACKGROUND_PACING_MS;
+    return nowMono >= readyAt ? 0 : Math.max(1, Math.ceil(readyAt - nowMono));
+}
+
+/** 距离上一条业务请求允许发送还需要等待的毫秒数；critical 不需要等待。 */
+function businessPacingWaitMs(requestClass: any, lastSentMono: number, nowMono: number): number {
+    if (!isBusinessPacedClass(requestClass)) return 0;
+    if (!Number.isFinite(lastSentMono) || lastSentMono <= 0) return 0;
+    const readyAt = lastSentMono + BUSINESS_PACING_MS;
+    return nowMono >= readyAt ? 0 : Math.max(1, Math.ceil(readyAt - nowMono));
+}
+
 function describeRequestClassMarker(request: DispatchCandidate | null | undefined): string {
     if (request && request.criticalLane === 'heartbeat') return '!H:';
     if (request && request.criticalLane === 'ace') return '!A:';
@@ -254,6 +290,12 @@ module.exports = {
     MAX_IN_FLIGHT_BY_CLASS,
     MAX_QUEUED_BY_CLASS,
     CLASS_STARVATION_MS,
+    BACKGROUND_PACING_MS,
+    BUSINESS_PACING_MS,
+    isBackgroundPacedClass,
+    isBusinessPacedClass,
+    backgroundPacingWaitMs,
+    businessPacingWaitMs,
     isRequestClass,
     isCriticalLane,
     normalizeRequestClass,
