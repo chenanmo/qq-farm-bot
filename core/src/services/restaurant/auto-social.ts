@@ -13,7 +13,6 @@ const FOOD_COIN = 1034;
 const RESTAURANT_TRASH = 390001;
 const HOST_TYPE_BOT = 1;
 const STUDY_FAST_SCAN_LIMIT = 8;
-const STUDY_WHITELIST_LIMIT = 100;
 /**
  * 偷师扫描相邻两次成功进场之间的最小间隔（毫秒）。
  * 服务端对短时间内密集的场景切换（EnterScene/LeaveScene）会静默停止回包导致掉线，
@@ -169,22 +168,34 @@ function hosts(snapshot: any, auto: any, kind: keyof typeof cursor, options?: { 
         // 正在进行定向任务的机器人由 taskQueue 单独携带 taskRecipeId 处理，避免重复进入。
         for (const robotGid of activeTaskRobotGids(snapshot)) blocked.add(robotGid);
     }
+    if (kind === 'study') {
+        // 偷师不受白名单限制：读取全部非黑名单好友（含机器人好友），按餐厅等级从高到低排列。
+        const seen = new Set<string>();
+        const friends = (snapshot.friends as any[])
+            .filter((f: any) => {
+                const id = validId(f?.gid);
+                return id && !blocked.has(id);
+            })
+            .sort((a: any, b: any) => {
+                const al = Math.max(Number(a?.restaurantLevel || 0), 0);
+                const bl = Math.max(Number(b?.restaurantLevel || 0), 0);
+                if (al !== bl) return bl - al;
+                return Number(b?.level || 0) - Number(a?.level || 0);
+            });
+        const list: string[] = [];
+        for (const f of friends) {
+            const id = validId(f?.gid);
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            list.push(id);
+        }
+        const limit = options?.limit ?? 0;
+        return limit > 0 ? list.slice(0, limit) : list;
+    }
     const known = new Set(snapshot.friends.map((f: any) => validId(f.gid)));
     const configured = Array.isArray(auto.restaurant_friend_gids) ? auto.restaurant_friend_gids : [];
     const list = [...new Set<string>(configured.map(validId))]
         .filter(id => id && known.has(id) && !blocked.has(id));
-    if (kind === 'study') {
-        // 机器人好友默认纳入偷师白名单（受黑名单约束），访问时自动携带 host_type=1。
-        const inList = new Set(list);
-        for (const f of snapshot.friends) {
-            if (!isBotFriend(f)) continue;
-            const id = validId(f.gid);
-            if (id && !blocked.has(id) && !inList.has(id)) {
-                inList.add(id);
-                list.push(id);
-            }
-        }
-    }
     const offset = list.indexOf(cursor[kind]) + 1;
     const rotated = [...list.slice(offset), ...list.slice(0, offset)];
     const limit = options?.limit ?? (kind === 'patrol' ? 3 : 0);
@@ -324,76 +335,6 @@ function requiredRestaurantLevelForHost(
         : { done: true, requiredLevel: Infinity };
 }
 
-/**
- * 极速偷师开启时，自动将以下目标加入白名单并落盘（跳过黑名单和自己，上限 100）：
- * 1) 所有机器人好友（含任务机器人与 img_botHead 机器人）；
- * 2) 已知菜系属于我们当前等级尚有未学会菜谱的相应菜系，且其餐厅等级 >= 我们该菜系未学菜谱最低等级的好友；
- *    仅当所有菜系主菜都已学完但仍有未学配菜时，按未学配菜最低等级兜底加入。
- */
-function autoExpandStudyWhitelist(
-    snapshot: any,
-    auto: any,
-    studyHosts: Record<string, StudyHostMark>,
-    cuisineProgress: CuisineStudyProgress | null,
-): void {
-    if (auto.restaurant_auto_study_fast !== true) return;
-    const blocked = new Set((auto.restaurant_friend_blacklist || []).map(validId));
-    blocked.add(validId(getUserState()?.gid));
-    const existing = Array.isArray(auto.restaurant_friend_gids)
-        ? [...new Set<string>(auto.restaurant_friend_gids.map(validId).filter(Boolean))]
-        : [];
-    const next = [...existing];
-    const inList = new Set(next);
-    const tryAdd = (gid: string) => {
-        if (!gid || blocked.has(gid) || inList.has(gid) || next.length >= STUDY_WHITELIST_LIMIT) return;
-        inList.add(gid);
-        next.push(gid);
-    };
-
-    for (const robotGid of activeTaskRobotGids(snapshot)) {
-        tryAdd(robotGid);
-    }
-    for (const f of snapshot?.friends || []) {
-        const gid = validId(f?.gid);
-        if (!gid || blocked.has(gid) || inList.has(gid)) continue;
-        if (isBotFriend(f)) {
-            tryAdd(gid);
-            continue;
-        }
-        if (!cuisineProgress) continue;
-        const mark = studyHosts[gid];
-        if (mark?.status === 'locked') continue;
-        const knownRestLevel = Math.max(
-            Number(mark?.hostRestaurantLevel || 0),
-            Number(mark?.maxDishLevel || 0),
-            Number(f?.restaurantLevel || 0),
-        );
-        if (knownRestLevel <= 0) continue;
-        const hostCuisineId = Number(mark?.cuisineId || f?.cuisineId || f?.restaurantCuisineId || 0);
-        if (cuisineProgress.hasUnmasteredMain) {
-            // 必须是尚未学完的相应菜系的人，且餐厅等级 >= 我们该菜系未学菜谱的最低等级。
-            if (hostCuisineId <= 0) continue;
-            const cuisineStat = cuisineProgress.byCuisine.get(hostCuisineId);
-            if (!cuisineStat || cuisineStat.doneAtMyLevel) continue;
-            if (knownRestLevel >= cuisineStat.minUnmasteredLevel) {
-                tryAdd(gid);
-            }
-        } else if (!cuisineProgress.sideDoneAtMyLevel && mark?.hasLearnableSide !== false) {
-            if (knownRestLevel >= cuisineProgress.minUnmasteredSideLevel) {
-                tryAdd(gid);
-            }
-        }
-    }
-
-    if (next.length !== existing.length) {
-        auto.restaurant_friend_gids = next;
-        try {
-            const store = require('../../models/store');
-            store.setAutomation('restaurant_friend_gids', next);
-        } catch { /* 自动扩展白名单落盘失败不影响本轮偷师 */ }
-    }
-}
-
 interface PlannedStudyHost {
     gid: string;
     tier: 'task_target' | 'learnable' | 'unscanned' | 'busy_learnable' | 'busy_unknown' | 'last_host' | 'stale_recheck';
@@ -425,6 +366,7 @@ function planStudyHosts(
     skippedLocked: number;
     skippedCuisineDone: number;
     skippedHostLevelLow: number;
+    skippedLowerThanMe: number;
     skippedBusy: number;
     earliestBusyUntil: number;
     knownLearnableCount: number;
@@ -451,6 +393,7 @@ function planStudyHosts(
     let skippedLocked = 0;
     let skippedCuisineDone = 0;
     let skippedHostLevelLow = 0;
+    let skippedLowerThanMe = 0;
     let skippedBusy = 0;
     let earliestBusyUntil = 0;
     let busyLearnableCount = 0;
@@ -469,6 +412,10 @@ function planStudyHosts(
         const hostRestaurantLevel = Math.max(Number(mark?.hostRestaurantLevel || 0), friendRestLevelByGid.get(gid) || 0);
         const maxDishLevel = Number(mark?.maxDishLevel || 0);
         const knownRestLevel = Math.max(hostRestaurantLevel, maxDishLevel);
+        if (myLevel > 0 && hostRestaurantLevel > 0 && hostRestaurantLevel < myLevel) {
+            skippedLowerThanMe += 1;
+            return;
+        }
         const hostCuisineId = Number(mark?.cuisineId || friendCuisineByGid.get(gid) || 0);
         const req = requiredRestaurantLevelForHost(mark, cuisineProgress, hostCuisineId);
         const meetsUnmasteredLevel = !req.done && knownRestLevel > 0 && knownRestLevel >= req.requiredLevel;
@@ -595,6 +542,7 @@ function planStudyHosts(
         skippedLocked,
         skippedCuisineDone,
         skippedHostLevelLow,
+        skippedLowerThanMe,
         skippedBusy,
         earliestBusyUntil,
         knownLearnableCount: knownLearnable.length + busyLearnableCount,
@@ -818,18 +766,32 @@ function tuition(item: any): number | undefined {
 }
 
 /**
- * 选菜优先级：主菜 > 配菜 → 普通好友 > 机器人 → 菜谱等级高到低 → 熟练度高到低 → 学费低到高。
+ * 选菜优先级：可解锁菜谱等级高到低 → 主菜 > 配菜（极速偷师）→ 普通好友 > 机器人 → 熟练度高到低 → 学费低到高。
  */
 function compareStudyCandidate(a: any, b: any, preferMain = false, aHostType = 0, bHostType = 0): number {
+    const levelRank = (Number(b.level) || 0) - (Number(a.level) || 0);
     const mainRank = preferMain
         ? Number(b.dish?.type === 'main') - Number(a.dish?.type === 'main')
         : 0;
     const hostRank = (aHostType > 0 ? 1 : 0) - (bHostType > 0 ? 1 : 0);
-    return mainRank
+    return levelRank
+        || mainRank
         || hostRank
-        || (b.level - a.level)
         || (b.totalProficiency - a.totalProficiency)
         || ((a.fee ?? 0) - (b.fee ?? 0));
+}
+
+/** 当前餐厅等级下自己已解锁且尚未掌握的最高菜谱等级；没有可偷师菜谱时返回 0。 */
+function highestStudyableDishLevel(myLevel: number, isStudyable: (recipeId: number) => boolean): number {
+    if (!positive(myLevel)) return 0;
+    let best = 0;
+    for (const [idText, raw] of Object.entries(catalog.dishes || {})) {
+        const dishId = Number(idText);
+        const level = Number((raw as any)?.level || 0);
+        if (!positive(dishId) || !positive(level) || level > myLevel || level <= best) continue;
+        if (isStudyable(dishId)) best = level;
+    }
+    return best;
 }
 
 /**
@@ -857,10 +819,12 @@ function studyHostBucket(entry: PlannedStudyHost, preferMain: boolean): number {
 }
 
 function comparePlannedStudyHost(a: PlannedStudyHost, b: PlannedStudyHost, preferMain = false): number {
-    return (studyHostBucket(a, preferMain) - studyHostBucket(b, preferMain))
+    // 定向任务优先；其余按好友餐厅等级从高到低扫描，优先查看高等级好友是否有最高级可解锁菜谱。
+    return (Number(b.tier === 'task_target') - Number(a.tier === 'task_target'))
+        || (b.hostRestaurantLevel - a.hostRestaurantLevel)
+        || (studyHostBucket(a, preferMain) - studyHostBucket(b, preferMain))
         || (b.bestLevel - a.bestLevel)
         || (Number(b.meetsUnmasteredLevel) - Number(a.meetsUnmasteredLevel))
-        || (b.hostRestaurantLevel - a.hostRestaurantLevel)
         || (b.maxDishLevel - a.maxDishLevel)
         || (a.order - b.order);
 }
@@ -871,31 +835,17 @@ function canExceedBestViable(
     best: { chosen: any; hostType: number },
     preferMain: boolean,
 ): boolean {
-    const bestIsMain = !preferMain || best.chosen?.dish?.type === 'main';
-    const bestIsBot = Number(best.hostType || 0) > 0;
     const bestLevel = Number(best.chosen?.level || 0);
-    const entryIsBot = Number(entry.hostType || 0) > 0;
+    const bestIsMain = best.chosen?.dish?.type === 'main';
     const entryIsKnown = entry.tier === 'learnable' || entry.tier === 'task_target';
-
-    if (bestIsMain) {
-        // 已拿到主菜：已知仅配菜的候选不可能超越。
-        if (preferMain && entryIsKnown && !entry.hasMain) return false;
-        // 已拿到普通好友主菜：任何机器人都不可能超越（好友优先于机器人）。
-        if (!bestIsBot && entryIsBot) return false;
-        // 同身份档位（同为好友或同为机器人）且明确知道对方上限低于当前最优等级，则不可能超越。
-        if (bestIsBot === entryIsBot && bestLevel > 0) {
-            if (entryIsKnown && entry.bestLevel > 0 && entry.bestLevel < bestLevel) return false;
-            if (!entryIsKnown && entry.hostRestaurantLevel > 0 && entry.hostRestaurantLevel < bestLevel) return false;
-        }
+    if (entryIsKnown) {
+        if (entry.bestLevel > 0 && bestLevel > 0 && entry.bestLevel < bestLevel) return false;
+        // 同等级时极速偷师会偏好主菜：已拿到主菜后，已知仅配菜的候选无法超越。
+        if (preferMain && entry.bestLevel === bestLevel && bestIsMain && !entry.hasMain) return false;
         return true;
     }
-
-    // 当前最优还只是配菜（preferMain=true）：任何未扫描目标或已知主菜目标都可能出主菜，必须继续看。
-    if (!entryIsKnown || entry.hasMain) return true;
-    // 同为仅配菜：好友优先于机器人，同身份下等级低于当前最优则不可能超越。
-    if (!bestIsBot && entryIsBot) return false;
-    if (bestIsBot === entryIsBot && bestLevel > 0 && entry.bestLevel > 0 && entry.bestLevel < bestLevel) return false;
-    return true;
+    const potential = Math.max(entry.hostRestaurantLevel, entry.maxDishLevel, 0);
+    return !(bestLevel > 0 && potential > 0 && potential < bestLevel);
 }
 
 export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?: () => void) {
@@ -917,7 +867,6 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
         if (!existing) return true;
         return existing.notMastered === true && !existing.mastered && !existing.levelLocked;
     };
-    const limit = positive(auto.restaurant_study_limit) ? auto.restaurant_study_limit : 0;
     const perAction = positive(auto.restaurant_coin_limit) ? auto.restaurant_coin_limit : 0;
     const fastStudy = auto.restaurant_auto_study_fast === true;
     const preferMain = fastStudy;
@@ -925,8 +874,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
     const now = Date.now();
     const studyHosts: Record<string, StudyHostMark> = guard?.getStudyHosts?.() || {};
     const cuisineProgress = buildCuisineStudyProgress(myLevel, isStudyable);
-    // 极速偷师模式下自动将餐厅等级满足未学菜谱门槛的好友与机器人加入白名单。
-    autoExpandStudyWhitelist(snapshot, auto, studyHosts, cuisineProgress);
+    const targetLevel = highestStudyableDishLevel(myLevel, isStudyable);
     const blockedTargets = new Set<string>((auto.restaurant_friend_blacklist || []).map(validId));
     blockedTargets.add(validId(getUserState()?.gid));
     // 餐厅任务指定的是机器人餐厅；即使它出现在普通好友列表里，也必须使用 host_type=1。
@@ -965,7 +913,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
     const earliestBusyUntil = [plan.earliestBusyUntil, taskEarliestBusyUntil]
         .filter(t => t > now)
         .reduce((min, t) => (min === 0 || t < min ? t : min), 0);
-    if (!taskQueue.length && !taskBusySkipped && !plan.totalWhitelist) return skipped('暂无白名单内可访问的好友');
+    if (!taskQueue.length && !taskBusySkipped && !plan.totalWhitelist) return skipped('暂无可访问的好友');
     const hasTaskTargets = taskQueue.length > 0;
     const primaryQueue = hasTaskTargets
         ? [...taskQueue, ...plan.primary].sort((a, b) => comparePlannedStudyHost(a, b, preferMain))
@@ -975,6 +923,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
         const parts: string[] = [];
         if (totalSkippedBusy) parts.push(`刚偷过/满位冷却中 ${totalSkippedBusy} 位`);
         if (plan.skippedCuisineDone) parts.push(`菜系当前等级已学完 ${plan.skippedCuisineDone} 位`);
+        if (plan.skippedLowerThanMe) parts.push(`好友餐厅等级低于我 ${plan.skippedLowerThanMe} 位`);
         if (plan.skippedHostLevelLow) parts.push(`好友餐厅等级低于未学门槛 ${plan.skippedHostLevelLow} 位`);
         if (plan.skippedExhausted) parts.push(`已学完 ${plan.skippedExhausted} 位`);
         if (plan.skippedLocked) parts.push(`未开放/不可进入 ${plan.skippedLocked} 位`);
@@ -982,12 +931,13 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
             ? Math.max(10_000, Math.min(STUDY_BUSY_RETRY_MS, earliestBusyUntil > now ? earliestBusyUntil - now : STUDY_BUSY_RETRY_MS))
             : 0;
         return skipped(
-            `当前等级（Lv.${myLevel || '?'}）白名单内暂无可偷师好友（${parts.join('，') || '均无可学菜品'}）`,
+            `当前等级（Lv.${myLevel || '?'}）暂无可偷师好友（${parts.join('，') || '均无可学菜品'}）`,
             retryAfterMs ? { retryAfterMs } : undefined,
         );
     }
-    const coins = limit ? await guard.availableCoins() : 0;
-    const maxAllowedFee = perAction > 0 ? Math.min(limit, perAction, coins) : Math.min(limit, coins);
+    const availableCoins = typeof guard?.availableCoins === 'function' ? Number(await guard.availableCoins()) : 0;
+    const coins = Number.isFinite(availableCoins) && availableCoins > 0 ? availableCoins : 0;
+    const maxAllowedFee = perAction > 0 ? Math.min(perAction, coins) : coins;
     const saveMark = (gid: string, mark: StudyHostMark) => {
         studyHosts[gid] = mark;
         try { guard?.saveStudyHost?.(gid, mark); } catch { /* 档案落盘异常不影响本次偷师 */ }
@@ -1080,8 +1030,8 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
         resetStudyScanPass();
         return skipped(
             passOverBudget > 0
-                ? `发现可偷师菜品但超出学费上限或可用美食金币不足（${passOverBudget} 位，已核查 ${total} 位好友）`
-                : `已核查白名单内 ${total} 位好友，暂无可派遣的偷师目标`,
+                ? `发现可偷师菜品但超出可用美食金币或预算限制（${passOverBudget} 位，已核查 ${total} 位好友）`
+                : `已核查好友 ${total} 位，暂无可派遣的偷师目标`,
         );
     }
 
@@ -1289,11 +1239,13 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
                     recordViable(gid, chosen, hostType);
                     const isBestNow = viable[0]?.gid === gid;
                     const nextWillStopIfFound = !nextEntry
+                        || entry.tier === 'task_target'
                         || (queueIndex + 1 >= primaryEnd)
                         || (compareAcrossHosts && scanned >= STUDY_FAST_SCAN_LIMIT)
                         || (compareAcrossHosts && !canExceedBestViable(nextEntry, viable[0], preferMain));
-                    // 跨好友比较；普通好友已经找到满级主菜或后续已不可能超越当前最优时趁在场直接派遣。
-                    const priorityCapReached = myLevel > 0 && chosen.level >= myLevel && (!preferMain || chosen.dish?.type === 'main');
+                    // 跨好友比较；已找到当前可解锁的最高等级菜（或极速模式下的满级主菜）时趁在场直接派遣。
+                    const capLevel = targetLevel > 0 ? targetLevel : myLevel;
+                    const priorityCapReached = capLevel > 0 && chosen.level >= capLevel && (!preferMain || chosen.dish?.type === 'main');
                     // 机器人目标不能在普通好友尚未比较完时凭满级短路，否则会抢占普通好友主菜优先级。
                     if (!compareAcrossHosts || (isBestNow && (nextWillStopIfFound || (!hostType && priorityCapReached)))) {
                         dispatchedNow = await dispatchInCurrentScene(gid, chosen, hostType);
@@ -1355,7 +1307,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
                     ? `连接压力偏大，本轮暂停偷师扫描（已核查 ${checked}/${queue.length} 位好友），稍后继续`
                     : visitBudgetStopped
                         ? `本轮已核查 ${checked}/${queue.length} 位好友，为避免密集进出场景暂停，稍后继续`
-                        : `本轮时长将尽（已核查 ${checked}/${queue.length} 位好友），稍后继续扫描剩余白名单`,
+                        : `本轮时长将尽（已核查 ${checked}/${queue.length} 位好友），稍后继续扫描剩余好友`,
                 {
                     retryAfterMs: STUDY_INCOMPLETE_RETRY_MS,
                     incomplete: true,
@@ -1371,11 +1323,12 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
             : STUDY_BUSY_RETRY_MS;
         const retryExtra = shouldRetryBusy ? { retryAfterMs: busyRetryMs } : undefined;
         if (unavailable || totalSkippedBusy) return skipped(`好友餐厅接待位已满或刚偷过（${unavailable + totalSkippedBusy} 位），稍后再试`, retryExtra);
-        if (totalOverBudget > 0) return skipped(`发现可偷师菜品但超出学费上限或可用美食金币不足（${totalOverBudget} 位）`);
+        if (totalOverBudget > 0) return skipped(`发现可偷师菜品但超出可用美食金币或预算限制（${totalOverBudget} 位）`);
         if (locked && scanned === locked) return skipped(`偷师未开放（餐厅等级不足，${locked} 位）`);
         if (unreachable && scanned === unreachable) return skipped(`好友餐厅暂不可进入（${unreachable} 位）`);
         const summaryParts: string[] = [];
         if (plan.skippedCuisineDone > 0) summaryParts.push(`菜系当前等级已学完 ${plan.skippedCuisineDone} 位`);
+        if (plan.skippedLowerThanMe > 0) summaryParts.push(`好友餐厅等级低于我 ${plan.skippedLowerThanMe} 位`);
         if (plan.skippedHostLevelLow > 0) summaryParts.push(`好友等级低于未学门槛 ${plan.skippedHostLevelLow} 位`);
         const totalExhausted = plan.skippedExhausted + (scanned - unavailable - locked - unreachable - overBudget);
         if (totalExhausted > 0) summaryParts.push(`已学完/无可学 ${totalExhausted} 位`);
@@ -1384,7 +1337,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
         return skipped(
             summaryParts.length
                 ? `当前等级（Lv.${myLevel || '?'}）暂无可偷师菜品（${summaryParts.join('，')}）`
-                : '没有符合条件和学费限制的偷师菜品',
+                : '没有符合条件和预算限制的偷师菜品',
             retryExtra,
         );
     });

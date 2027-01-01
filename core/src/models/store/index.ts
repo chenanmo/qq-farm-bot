@@ -2,6 +2,7 @@ export {};
 const sharedState = require('./shared-state');
 const globalConfig = require('./global-config');
 const accountConfig = require('./account-config');
+const accountConfigCopy = require('./account-config-copy');
 const accounts = require('./accounts');
 
 module.exports = {
@@ -50,6 +51,7 @@ module.exports = {
     getPlantBlacklist: accountConfig.getPlantBlacklist,
     setPlantBlacklist: accountConfig.setPlantBlacklist,
     getDefaultAccountConfig: accountConfig.getDefaultAccountConfig,
+    buildConfigCopySnapshot: accountConfigCopy.buildConfigCopySnapshot,
 
     // Global config
     getUI: globalConfig.getUI,

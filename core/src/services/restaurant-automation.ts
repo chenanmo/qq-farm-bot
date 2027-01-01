@@ -7,7 +7,7 @@
 
 export {};
 
-const { normalizeRestaurantCheckMinutes, normalizeRestaurantNumber, RESTAURANT_DEFAULTS } = require('../config/restaurant-automation');
+const { normalizeRestaurantCheckMinutes, resolveRestaurantIntervalRange, normalizeRestaurantNumber, RESTAURANT_DEFAULTS } = require('../config/restaurant-automation');
 const { currentRound, stopOnGatewayYield } = require('./restaurant/round');
 const INITIAL_DELAY_MS = 30_000;
 let revision = 0;
@@ -21,7 +21,17 @@ let lastRun = 0;
 let wake: () => void = () => {};
 let ready: () => boolean = () => true;
 let checkPriority: () => boolean = () => true;
-let scheduledIntervalMs = 0;
+let scheduledIntervalMinMs = 0;
+let scheduledIntervalMaxMs = 0;
+
+function randomRestaurantIntervalMs(): number {
+    const min = Math.min(scheduledIntervalMinMs, scheduledIntervalMaxMs);
+    const max = Math.max(scheduledIntervalMinMs, scheduledIntervalMaxMs);
+    const minMinutes = Math.max(1, Math.round(min / 60000));
+    const maxMinutes = Math.max(minMinutes, Math.round(max / 60000));
+    const minutes = minMinutes + Math.floor(Math.random() * (maxMinutes - minMinutes + 1));
+    return minutes * 60000;
+}
 
 function resetSchedule() {
     revision++;
@@ -35,7 +45,7 @@ function nextRunAt() {
     return queued ? Infinity : Math.max(retryAt, Math.min(nextClaim, nextFull, nextStudyWake));
 }
 const CLAIM_PASS_MIN_INTERVAL_MS = 60_000;
-const STUDY_ATTEMPT_COOLDOWN_MS = 30 * 60_000;
+const STUDY_ATTEMPT_COOLDOWN_MS = 60 * 60_000;
 const STUDY_FAST_COOLDOWN_MS = 5 * 60_000;
 const STUDY_WAKE_BUFFER_MS = 5_000;
 let lastStudyAttemptAt = 0;
@@ -709,7 +719,7 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
         if (options.claimsOnly && !auto.restaurant_auto_task && !auto.restaurant_auto_activity_claim && !mallEnabled)
             return { skipped: 'claim_disabled' };
         const { runStudy, runRecall, runFriendPatrol, extractActiveStudyEndMs } = require('./restaurant/auto-social');
-        const { autoClaimWage, autoHire } = require('./restaurant/auto-staff');
+        const { autoClaimWage, autoHire, autoPermanentHire } = require('./restaurant/auto-staff');
         const { runKitchen } = require('./restaurant/auto-dishes');
         const { makeGuard } = require('./restaurant/auto-budget');
         const { getWs, getUserState } = require('../utils/network');
@@ -867,6 +877,8 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                 () => autoClaimWage(guard));
             await runStep('按空岗雇佣员工', 'restaurant_auto_hire', auto.restaurant_auto_hire === true,
                 () => autoHire(auto, guard));
+            await runStep('永久雇佣员工续期', 'restaurant_auto_hire_permanent', auto.restaurant_auto_hire_permanent === true,
+                () => autoPermanentHire(auto, guard));
         }
         let recalled = false;
         let recallBlocked = false;
@@ -946,7 +958,7 @@ async function runRestaurantTick(_scheduler?: any, _isReady?: any): Promise<void
     const full = now >= nextFull;
     const studyDue = !full && now >= nextStudyWake;
     if (full) {
-        nextFull = now + scheduledIntervalMs;
+        nextFull = now + randomRestaurantIntervalMs();
         nextStudyWake = Infinity;
     } else if (studyDue) {
         nextStudyWake = Infinity;
@@ -997,19 +1009,25 @@ function startRestaurantTimer(
     wake = notify;
     checkPriority = canRun;
     const auto = require('../models/store').getAutomation() || {};
-    const minutes = normalizeRestaurantCheckMinutes(auto.restaurant_interval_minutes ?? auto.restaurant_check_minutes);
-    const interval = minutes * 60000;
+    const range = resolveRestaurantIntervalRange(auto);
+    const minMs = range.min * 60000;
+    const maxMs = range.max * 60000;
     if (!isReady() || !isEnabled(auto)) {
         resetSchedule();
-        scheduledIntervalMs = 0;
+        scheduledIntervalMinMs = 0;
+        scheduledIntervalMaxMs = 0;
         return;
     }
-    if (!changed && scheduledIntervalMs === interval && Number.isFinite(nextFull)) return;
-    const previous = scheduledIntervalMs;
+    const rangeChanged = scheduledIntervalMinMs !== minMs || scheduledIntervalMaxMs !== maxMs;
+    if (!changed && !rangeChanged && Number.isFinite(nextFull)) return;
+    const previous = scheduledIntervalMinMs || scheduledIntervalMaxMs;
     resetSchedule();
-    scheduledIntervalMs = interval;
-    nextFull = Date.now() + (previous && interval !== previous ? interval : changed ? 2000 : INITIAL_DELAY_MS);
-    logEvent('restaurant_auto', `餐厅自动化已接入统一调度，间隔 ${minutes} 分钟`);
+    scheduledIntervalMinMs = minMs;
+    scheduledIntervalMaxMs = maxMs;
+    nextFull = Date.now() + (previous && rangeChanged ? randomRestaurantIntervalMs() : changed ? 2000 : INITIAL_DELAY_MS);
+    logEvent('restaurant_auto', range.min === range.max
+        ? `餐厅自动化已接入统一调度，间隔 ${range.min} 分钟`
+        : `餐厅自动化已接入统一调度，随机间隔 ${range.min}–${range.max} 分钟`);
     wake();
 }
 

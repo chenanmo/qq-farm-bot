@@ -82,6 +82,8 @@ test('medium and large takeout share one daily diamond allowance', async t => {
 test('option normalization preserves typed values and never turns a false string into permission', () => {
     assert.equal(normalizeOption('restaurant_interval_minutes', 7, 30), 7);
     assert.equal(normalizeOption('restaurant_interval_minutes', 0, 30), 30);
+    assert.equal(normalizeOption('restaurant_interval_min_minutes', 7, 30), 7);
+    assert.equal(normalizeOption('restaurant_interval_max_minutes', 90, 30), 30);
     assert.equal(normalizeOption('restaurant_auto_buy_takeout_diamond', 'false', false), false);
     assert.equal(normalizeOption('restaurant_quiet_start', '72:12', '23:00'), '23:00');
     assert.deepEqual(normalizeOption('restaurant_friend_gids', ['44', '44', '21'], []), ['44', '21']);
@@ -109,11 +111,13 @@ test('restaurant settings save typed partial fields per account without touching
     const id = 'mock-restaurant-policy';
     const defaultConfig = getAutomation(id);
     assert.equal(defaultConfig.restaurant_interval_minutes, 30);
+    assert.equal(defaultConfig.restaurant_interval_min_minutes, 30);
+    assert.equal(defaultConfig.restaurant_interval_max_minutes, 30);
     assert.equal(defaultConfig.restaurant_auto_enabled, false);
     assert.equal(defaultConfig.restaurant_allow_stock_loss, false);
     assert.equal(defaultConfig.restaurant_auto_buy_takeout_diamond, false);
     const update = automation => applyConfigSnapshot({ automation }, { accountId: id, persist: false });
-    update({ restaurant_interval_minutes: 5, restaurant_restock_threshold: 0, restaurant_quiet_start: '23:05',
+    update({ restaurant_interval_min_minutes: 12, restaurant_interval_max_minutes: 38, restaurant_restock_threshold: 0, restaurant_quiet_start: '23:05',
         restaurant_friend_gids: ['12', '38'], restaurant_hire_roles: [2], restaurant_dish_strategy: 'profit' });
     update({ restaurant_auto_restock: true, restaurant_inventory_first: false });
     assert.equal(getAutomation(id).restaurant_allow_stock_loss, false);
@@ -124,7 +128,8 @@ test('restaurant settings save typed partial fields per account without touching
     assert.equal(stored.restaurant_allow_stock_loss, true);
     assert.equal(getAutomation('other-restaurant').restaurant_allow_stock_loss, false);
     assert.equal(stored.restaurant_auto_restock, true);
-    assert.equal(stored.restaurant_interval_minutes, 5);
+    assert.equal(stored.restaurant_interval_min_minutes, 12);
+    assert.equal(stored.restaurant_interval_max_minutes, 38);
     assert.equal(stored.restaurant_restock_threshold, 0);
     assert.equal(stored.restaurant_dish_strategy, 'profit');
     assert.equal(stored.restaurant_quiet_start, '23:05');

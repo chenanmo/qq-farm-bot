@@ -3,6 +3,7 @@ import { NCheckbox, NCheckboxGroup } from 'naive-ui/es/checkbox'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import api, { getApiErrorMessage } from '@/api'
+import ConfigCopyPanel from '@/components/settings/ConfigCopyPanel.vue'
 import DecorSuggestions from '@/components/restaurant/DecorSuggestions.vue'
 import RestaurantDishPolicy from '@/components/restaurant/RestaurantDishPolicy.vue'
 import RestaurantGuardPanel from '@/components/restaurant/RestaurantGuardPanel.vue'
@@ -101,13 +102,13 @@ const GROUPS: SwitchGroup[] = [
   {
     id: 'restaurant-study',
     title: '偷师学习',
-    subtitle: '默认每 30 分钟最多尝试一次派遣；开启极速偷师后学完准点续偷。学费和访问名单在「巡查与清洁」中设置。',
+    subtitle: '默认每 60 分钟最多尝试一次派遣，且不会偷师低于自己餐厅等级的好友；开启极速偷师后学完准点续偷。学费和访问名单在「巡查与清洁」中设置。',
     icon: 'i-carbon-education',
     tone: 'violet',
     items: [
       ['restaurant_auto_study', '自动偷师'],
       ['restaurant_auto_recall_study', '偷师学完自动召回（仅限已完成、未结算）'],
-      ['restaurant_auto_study_fast', '极速偷师（优先主菜，主菜学完再看其他菜系最高等级；同等级优先普通好友；学完约 5 秒续偷）'],
+      ['restaurant_auto_study_fast', '极速偷师（优先最高等级菜谱，同等级优先主菜；同等级优先普通好友；学完约 5 秒续偷）'],
     ],
   },
   {
@@ -132,13 +133,15 @@ const GROUPS: SwitchGroup[] = [
     tone: 'rose',
     items: [
       ['restaurant_auto_hire', '按空岗雇佣系统员工'],
+      ['restaurant_auto_hire_permanent', '永久雇佣（剩余不足 4 小时自动解雇并重新雇佣 24 小时）'],
       ['restaurant_auto_claim_reward', '领取已结束的兼职工资'],
     ],
   },
 ]
 
 const numeric = {
-  restaurant_interval_minutes: ['巡查间隔（分钟）', 1, 60],
+  restaurant_interval_min_minutes: ['巡查随机间隔最小（分钟）', 1, 60],
+  restaurant_interval_max_minutes: ['巡查随机间隔最大（分钟）', 1, 60],
   restaurant_coin_reserve: ['最低保留美食金币', 0, 1000000000],
   restaurant_daily_coin_limit: ['每日美食金币上限（旧）', 0, 1000000000],
   restaurant_max_actions: ['每轮最多操作次数', 1, 30],
@@ -155,11 +158,10 @@ const numeric = {
   restaurant_auto_buy_takeout_diamond_count: ['小 / 中 / 大份每天合计（份）', 1, 20],
   restaurant_auto_buy_takeout_limited_diamond_count: ['包装外卖每天最多购买（份）', 1, 20],
   restaurant_hire_limit: ['单次雇佣上限', 0, 1000000000],
-  restaurant_study_limit: ['单次学费上限', 0, 1000000000],
   restaurant_restock_count: ['每槽补货上限', 0, 9999],
   restaurant_decor_budget: ['装修预算', 0, 1000000000],
 } as const
-const mainFields = ['restaurant_interval_minutes', 'restaurant_coin_reserve', 'restaurant_daily_coin_limit'] as const
+const mainFields = ['restaurant_interval_min_minutes', 'restaurant_interval_max_minutes', 'restaurant_coin_reserve', 'restaurant_daily_coin_limit'] as const
 const safetyFields = [
   'restaurant_max_actions',
   'restaurant_max_seconds',
@@ -183,7 +185,8 @@ const pendingSave = ref(false)
 const revision = ref(0)
 const automation = ref<Record<string, any>>({})
 const baseline = ref<Record<string, any>>({})
-const ready = computed(() => !!currentAccountId.value && loadedAccountId.value === currentAccountId.value && !!baseline.value.restaurant_interval_minutes)
+const ready = computed(() => !!currentAccountId.value && loadedAccountId.value === currentAccountId.value
+  && (baseline.value.restaurant_interval_min_minutes ?? baseline.value.restaurant_interval_minutes) !== undefined)
 const changed = computed(() => Object.keys(automation.value).filter(key => key.startsWith('restaurant_')
   && JSON.stringify(automation.value[key]) !== JSON.stringify(baseline.value[key])))
 const dirty = computed(() => ready.value && !!changed.value.length)
@@ -198,6 +201,8 @@ const validation = computed(() => {
     return '请填写有效的静默开始和结束时间'
   if (auto.restaurant_auto_enabled && auto.restaurant_auto_hire && !auto.restaurant_hire_roles?.length)
     return '请至少选择一个雇佣岗位'
+  if (Number(auto.restaurant_interval_min_minutes) > Number(auto.restaurant_interval_max_minutes))
+    return '巡查随机间隔最小值不能大于最大值'
   if (Number(auto.restaurant_restock_threshold) >= Number(auto.restaurant_restock_target))
     return '目标库存必须高于触发补货库存'
   return ''
@@ -370,6 +375,7 @@ async function manualAction(action: string) {
       重新读取策略
     </BaseButton>
     <template v-else>
+      <ConfigCopyPanel :default-scopes="{ restaurant: true }" @copied="syncFromStore" />
       <SettingsSection
         id="restaurant-strategy"
         title="餐厅策略设置"
@@ -387,7 +393,7 @@ async function manualAction(action: string) {
           />
         </div>
         <p class="policy-help">
-          间隔 1–60 分钟，默认 30 分钟。每日上限 0 表示不限，按账号时区重置。
+          巡查随机间隔 1–60 分钟，每轮在最小值与最大值之间随机（默认 30 分钟）。每日上限 0 表示不限，按账号时区重置。
           立即执行沿用当前页面草稿的开关与预算（无需先保存），但总开关以账号已保存值为准；手动单项操作不计入预算。
         </p>
         <div class="mt-3 flex flex-wrap items-center justify-end gap-2">
@@ -478,6 +484,7 @@ async function manualAction(action: string) {
           </div>
           <p class="policy-help">
             上限 0 只雇明确免费的员工。付费雇佣须有 7 天内同员工、岗位和档位的同价美食金币手动雇佣记录。
+            永久雇佣开启后，现有员工剩余时间不足 4 小时时会自动解雇并立即以 24 小时重新雇佣同一员工，同样受单次工资上限与每日预算限制。
           </p>
         </template>
       </SettingsSection>

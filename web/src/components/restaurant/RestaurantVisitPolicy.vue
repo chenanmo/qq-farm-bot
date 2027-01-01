@@ -2,7 +2,6 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import api from '@/api'
 import BaseButton from '@/components/ui/BaseButton.vue'
-import BaseInput from '@/components/ui/BaseInput.vue'
 import BaseSwitch from '@/components/ui/BaseSwitch.vue'
 import { useFriendStore } from '@/stores/friend'
 
@@ -232,11 +231,6 @@ function onToggle(event: Event) {
 <template>
   <div class="mt-4 min-w-0 text-sm">
     <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
-      <BaseInput
-        id="restaurant-study-limit" v-model.number="automation.restaurant_study_limit"
-        label="单次偷师学费上限（美食金币）" type="number"
-        :min="0" :max="1000000000" :precision="0" :disabled="disabled"
-      />
       <div class="min-w-0 flex flex-wrap items-center gap-2">
         <BaseSwitch v-model="automation.restaurant_quiet_enabled" label="好友静默时段" :disabled="disabled" />
         <template v-if="automation.restaurant_quiet_enabled">
@@ -247,14 +241,14 @@ function onToggle(event: Event) {
       </div>
     </div>
     <p class="mt-2 text-xs text-gray-500 leading-relaxed dark:text-gray-400">
-      学费上限为 0 时仅接受明确免费的课程。按账号时区静默，可跨午夜，起止相同表示全天；静默时仍可召回已完成的任务。
+      自动偷师不限制单次学费，仅受可用美食金币与预算限制；会忽略白名单，从餐厅等级最高的好友开始查找可偷师菜品。按账号时区静默，可跨午夜，起止相同表示全天；静默时仍可召回已完成的任务。
     </p>
     <details :key="accountId" class="mt-3" @toggle="onToggle">
       <summary class="cursor-pointer font-medium">
         好友访问范围 · 白名单 {{ allowed.length }} 人 / 黑名单 {{ blocked.length }} 人
       </summary>
       <div class="my-2 flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs text-gray-500 dark:text-gray-400">白名单为空不访问。加入黑名单会移出白名单，解除后需重新添加。</span>
+        <span class="text-xs text-gray-500 dark:text-gray-400">白名单仅用于好友餐厅巡查，自动偷师会扫描全部好友（黑名单除外）。加入黑名单会移出白名单，解除后需重新添加。</span>
         <BaseButton variant="ghost" size="sm" :disabled="disabled || !accountId" :loading="loading" @click="loadCache">
           <span class="i-carbon-renew mr-1" />重读好友缓存
         </BaseButton>

@@ -13,6 +13,7 @@ import AccountModal from '@/components/AccountModal.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import PageTabs from '@/components/PageTabs.vue'
 import AutomationSettingsForm from '@/components/settings/AutomationSettingsForm.vue'
+import ConfigCopyPanel from '@/components/settings/ConfigCopyPanel.vue'
 import BagSeedPriorityItem from '@/components/settings/BagSeedPriorityItem.vue'
 import DockerUpdatePanel from '@/components/settings/DockerUpdatePanel.vue'
 import PushChannelsManager from '@/components/settings/PushChannelsManager.vue'
@@ -831,6 +832,12 @@ function syncLocalStrategySettings() {
     }))
     savedStrategySnapshot.value = JSON.stringify(localStrategySettings.value)
   }
+}
+
+async function handleConfigCopied() {
+  const accountId = currentAccountId.value
+  if (accountId)
+    await loadStrategyData(accountId)
 }
 
 async function loadStrategyData(accountId = currentAccountId.value) {
@@ -2150,6 +2157,11 @@ onBeforeUnmount(() => {
               </div>
             </div>
           </div>
+
+          <ConfigCopyPanel
+            :default-scopes="inRanch ? { ranch: true } : { farm: true }"
+            @copied="handleConfigCopied"
+          />
 
           <AccountModal
             :show="showModal"

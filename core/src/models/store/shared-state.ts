@@ -171,12 +171,15 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         restaurant_auto_research_recipe: false,
         restaurant_auto_select_dish: false,
         restaurant_auto_hire: false,
+        restaurant_auto_hire_permanent: false,
         restaurant_auto_restock: false,
         restaurant_auto_claim_reward: false,
         restaurant_auto_patrol: false,
         restaurant_auto_mooch: false,
         restaurant_auto_place_items: false,
         restaurant_interval_minutes: 30,
+        restaurant_interval_min_minutes: 30,
+        restaurant_interval_max_minutes: 30,
         restaurant_coin_reserve: 0,
         restaurant_daily_coin_limit: 0,
         restaurant_hire_hours: 6,
@@ -187,7 +190,6 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         restaurant_quiet_enabled: false,
         restaurant_quiet_start: '23:00',
         restaurant_quiet_end: '07:00',
-        restaurant_study_limit: 0,
         restaurant_restock_threshold: 30,
         restaurant_restock_count: 0,
         restaurant_dish_strategy: 'level',
@@ -430,6 +432,14 @@ function cloneAccountConfig(base: Partial<AccountConfig> = DEFAULT_ACCOUNT_CONFI
         }
         if (srcAutomation[key] !== undefined) (automation as any)[key] = (srcAutomation as any)[key];
     }
+    if (srcAutomation.restaurant_interval_min_minutes === undefined && srcAutomation.restaurant_interval_max_minutes === undefined
+        && (srcAutomation.restaurant_interval_minutes !== undefined || srcAutomation.restaurant_check_minutes !== undefined)) {
+        const legacyInterval = require('../../config/restaurant-automation').normalizeRestaurantCheckMinutes(
+            srcAutomation.restaurant_interval_minutes ?? srcAutomation.restaurant_check_minutes,
+        );
+        automation.restaurant_interval_min_minutes = legacyInterval;
+        automation.restaurant_interval_max_minutes = legacyInterval;
+    }
 
     const rawBlacklist: number[] = Array.isArray(base.friendBlacklist) ? base.friendBlacklist : [];
     const rawRanchFriendBlacklist: number[] = Array.isArray(base.ranchFriendBlacklist) ? base.ranchFriendBlacklist : [];
@@ -564,6 +574,14 @@ function normalizeAccountConfig(input: unknown, fallback: AccountConfig = accoun
         // 旧账号同时关闭补栏与金券升级时保留手动解锁。
         if (src.automation.ranch_activate_shed === undefined && src.automation.ranch_upgrade === false && src.automation.ranch_buy === false) {
             cfg.automation.ranch_activate_shed = false;
+        }
+        if (src.automation.restaurant_interval_min_minutes === undefined && src.automation.restaurant_interval_max_minutes === undefined
+            && (src.automation.restaurant_interval_minutes !== undefined || src.automation.restaurant_check_minutes !== undefined)) {
+            const legacyInterval = require('../../config/restaurant-automation').normalizeRestaurantCheckMinutes(
+                src.automation.restaurant_interval_minutes ?? src.automation.restaurant_check_minutes,
+            );
+            cfg.automation.restaurant_interval_min_minutes = legacyInterval;
+            cfg.automation.restaurant_interval_max_minutes = legacyInterval;
         }
         for (const [k, v] of Object.entries(migrateRanchMarketAutomation(src.automation))) {
             if (!ALLOWED_AUTOMATION_KEYS.has(k)) continue;
@@ -933,6 +951,7 @@ module.exports = {
     normalizeAutoAcceptHarvestStealHarvest,
     normalizeAutoAcceptHarvestStealSteal,
     normalizeAccountConfig,
+    normalizeAutomationValue,
     cloneAccountConfig,
     resolveAccountId,
     loadGlobalConfig,

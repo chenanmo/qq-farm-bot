@@ -8,7 +8,9 @@ export function normalizeOption(key: string, value: unknown, current: any): any 
     ]);
     if (limitNumbers.has(key)) return require('./restaurant-automation').normalizeRestaurantNumber(key, value);
     switch (key) {
-    case 'restaurant_interval_minutes': return integer(1, 60);
+    case 'restaurant_interval_minutes':
+    case 'restaurant_interval_min_minutes':
+    case 'restaurant_interval_max_minutes': return integer(1, 60);
     case 'restaurant_restock_count': return integer(0, 9999);
     case 'restaurant_auto_buy_takeout_count':
     case 'restaurant_auto_buy_takeout_voucher_count':
@@ -17,7 +19,6 @@ export function normalizeOption(key: string, value: unknown, current: any): any 
         return integer(1, 20);
     case 'restaurant_daily_coin_limit':
     case 'restaurant_hire_limit':
-    case 'restaurant_study_limit':
     case 'restaurant_coin_reserve':
     case 'restaurant_decor_budget':
         return integer(0, 1_000_000_000);

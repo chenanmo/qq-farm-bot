@@ -56,7 +56,8 @@ function fixture() {
             inScene: fn => fn(),
             rpc: async (key, payload, write) => {
                 if (write) writes.push([key, payload]);
-                return replies[key];
+                const value = replies[key];
+                return typeof value === 'function' ? value(payload) : value;
             },
         },
         '../json-db': {
@@ -91,7 +92,8 @@ function fixture() {
     const auto = modules['./auto-staff'] = load('auto-staff', modules);
     const manual = () => restaurant.operateRestaurant('hire', { staffCfgId: 16, optionId: 1, role: 1, source: 1 });
     return { writes, checks, config, guard, candidate, employer, replies, work, record, user, manual,
-        hire: () => auto.autoHire(config, guard), claim: () => auto.autoClaimWage(guard) };
+        hire: () => auto.autoHire(config, guard), claim: () => auto.autoClaimWage(guard),
+        permanent: () => auto.autoPermanentHire(config, guard) };
 }
 
 test('only an explicit zero NPC wage on an open selected shift is free; stale snapshot is not replayed', async () => {
@@ -206,4 +208,46 @@ test('a protected wage does not starve later payable records and a batch never s
     h.guard.perform = (req, run) => req.key === 'wage:123' ? null : perform(req, run);
     assert.equal((await h.claim()).changed, true);
     assert.deepEqual(h.writes, [['claimWage', { employment_ids: ['9007199254740999'] }]]);
+});
+
+test('permanent hire dismisses and immediately rehires the same NPC for 24 hours under 4h remaining', async () => {
+    const h = fixture();
+    const now = Date.now();
+    h.config.restaurant_auto_hire_permanent = true;
+    h.work.employees = [{ employmentId: '123', name: '厨师', role: 1, staffCfgId: 16,
+        person: { source: 1, uid: '0', name: '厨师' }, expireAtMs: now + 3 * 3600_000 }];
+    h.employer.staffs = [{ staff_id: 7, employment_id: '123', job: 1, cfg_id: 16,
+        profile: { source: 1, name: '厨师' }, end_at: Math.floor((now + 3 * 3600_000) / 1000) }];
+    h.candidate.hire_costs = [{ tier_id: 2, hire_sec: 86400, wage: 0 }];
+    h.candidate.state = 2;
+    h.replies.hire = { results: [{ code: 0, source: 1, staff: { staff_id: 8, job: 1, cfg_id: 16,
+        end_at: now + 86400_000, profile: { source: 1, name: '厨师' } } }] };
+    h.replies.dismissStaff = (payload) => {
+        h.work.employees = [];
+        h.employer.staffs = [];
+        h.candidate.state = 1;
+        return { employment_id: payload.employment_id, refund: { id: 1034, count: 0 } };
+    };
+    assert.equal((await h.permanent()).changed, true);
+    assert.deepEqual(h.writes.map(([key]) => key), ['dismissStaff', 'hire']);
+    assert.deepEqual(h.writes[0][1], { employment_id: '123' });
+    assert.deepEqual(h.writes[1][1], { targets: [{ source: 1, cfg_id: 16, tier_id: 2, job: 1 }] });
+    assert.equal(h.checks[0].label, '永久雇佣厨师');
+    assert.equal(h.checks[0].amount, 0);
+    assert.equal((await h.permanent()).changed, false);
+    assert.equal(h.writes.length, 2);
+});
+
+test('permanent hire skips employees with 4h or more remaining, long-term staff, and missing 24h quotes', async () => {
+    for (const setup of [
+        h => { h.work.employees = [{ employmentId: '123', name: '厨师', role: 1, staffCfgId: 16, person: { source: 1, uid: '0' }, expireAtMs: Date.now() + 4 * 3600_000 }]; },
+        h => { h.work.employees = [{ employmentId: '123', name: '厨师', role: 1, staffCfgId: 16, person: { source: 1, uid: '0' }, expireAtMs: 0 }]; },
+        h => { h.work.employees = [{ employmentId: '123', name: '厨师', role: 1, staffCfgId: 16, person: { source: 1, uid: '0' }, expireAtMs: Date.now() + 3 * 3600_000 }]; h.candidate.hire_costs = [{ tier_id: 1, hire_sec: 21600, wage: 0 }]; },
+    ]) {
+        const h = fixture();
+        h.config.restaurant_auto_hire_permanent = true;
+        setup(h);
+        assert.equal((await h.permanent()).changed, false);
+        assert.deepEqual(h.writes, []);
+    }
 });

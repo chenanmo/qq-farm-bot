@@ -18,9 +18,8 @@ function fixture(gids = ['12', '13', '14', '15', '16', '17']) {
         restaurant_friend_gids: [...gids],
         restaurant_auto_study: true,
         restaurant_auto_recall_study: false,
-        // 学费上限 10、候选收费 15：所有好友都在“超预算”分支，模拟实际账号反复扫描全量好友的情况。
-        restaurant_study_limit: 10,
-        restaurant_coin_limit: 5000,
+        // 单次消费上限 10、候选收费 15：所有好友都在“超预算”分支，模拟实际账号反复扫描全量好友的情况。
+        restaurant_coin_limit: 10,
     };
     const calls = [];
     const enterTimes = [];
@@ -87,7 +86,7 @@ test('study pacing: one round enters at most 4 hosts and resumes the pass from t
     assert.equal(second.changed, false);
     assert.equal(second.incomplete, undefined);
     assert.equal(second.retryAfterMs, undefined);
-    assert.match(second.detail, /超出学费上限.*6 位/);
+    assert.match(second.detail, /超出可用美食金币或预算限制.*6 位/);
     assert.deepEqual(h.enters(), ['12', '13', '14', '15', '16', '17']);
 
     // 一趟扫描结束后重新开始，不再继续跳过已访问好友。
@@ -98,7 +97,7 @@ test('study pacing: one round enters at most 4 hosts and resumes the pass from t
 test('study pacing: successful entries keep a minimum gap instead of bursting scene switches', async () => {
     const h = fixture(['12', '13', '14']);
     const result = await h.study();
-    assert.match(result.detail, /超出学费上限.*3 位/);
+    assert.match(result.detail, /超出可用美食金币或预算限制.*3 位/);
     assert.equal(h.enterTimes.length, 3);
     assert.ok(h.enterTimes[1] - h.enterTimes[0] >= 1000, 'second entry should wait the study gap');
     assert.ok(h.enterTimes[2] - h.enterTimes[1] >= 1000, 'third entry should wait the study gap');

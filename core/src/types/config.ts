@@ -125,6 +125,7 @@ export interface AutomationConfig extends RanchAutomationConfig {
   restaurant_auto_research_recipe: boolean;
   restaurant_auto_select_dish: boolean;
   restaurant_auto_hire: boolean;
+  restaurant_auto_hire_permanent: boolean;
   restaurant_auto_restock: boolean;
   restaurant_auto_claim_reward: boolean;
   restaurant_auto_patrol: boolean;
@@ -138,6 +139,8 @@ export interface AutomationConfig extends RanchAutomationConfig {
   restaurant_auto_buy_takeout_limited_diamond: boolean;
   restaurant_auto_buy_takeout_limited_diamond_count: number;
   restaurant_interval_minutes: number;
+  restaurant_interval_min_minutes: number;
+  restaurant_interval_max_minutes: number;
   restaurant_coin_reserve: number;
   restaurant_daily_coin_limit: number;
   restaurant_hire_hours: number;
@@ -148,7 +151,6 @@ export interface AutomationConfig extends RanchAutomationConfig {
   restaurant_quiet_enabled: boolean;
   restaurant_quiet_start: string;
   restaurant_quiet_end: string;
-  restaurant_study_limit: number;
   restaurant_restock_threshold: number;
   restaurant_restock_count: number;
   restaurant_dish_strategy: 'level' | 'exp' | 'profit' | 'preferred';
