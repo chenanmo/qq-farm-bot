@@ -109,6 +109,7 @@ export interface AutomationConfig extends RanchAutomationConfig {
   restaurant_auto_gift_decor: boolean;
   restaurant_decor_gift_gids: string[];
   restaurant_auto_study_fast: boolean;
+  restaurant_auto_study_all_dishes: boolean;
   restaurant_max_actions: number;
   restaurant_max_seconds: number;
   restaurant_restock_target: number;

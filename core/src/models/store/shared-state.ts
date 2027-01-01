@@ -145,6 +145,7 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         restaurant_auto_gift_decor: false,
         restaurant_decor_gift_gids: [],
         restaurant_auto_study_fast: false,
+        restaurant_auto_study_all_dishes: false,
         restaurant_max_actions: 10,
         restaurant_max_seconds: 20,
         restaurant_restock_target: 100,

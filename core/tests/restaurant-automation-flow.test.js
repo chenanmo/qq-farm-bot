@@ -313,7 +313,7 @@ test('recall refreshes study seats; a local skip does not start the host visit c
         h.useRealStudy();
         const preview = { expected_proficiency: 2, plan_study_sec: 720, max_tuition: { id: 1034, count: 0 } };
         Object.assign(h.snapshot, {
-            info: { level: 10 }, recipes: [{ recipeId: 1901003, notMastered: true }],
+            info: { level: 5 }, recipes: [{ recipeId: 1901003, notMastered: true }],
             studyDispatches: [{ dispatchId: '11', status: 2 }, { status: 1 }, { status: 1 }],
         });
         h.replies.recallStudy = { gain_result: { gained_proficiency: 2 } };

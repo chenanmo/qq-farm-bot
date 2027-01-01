@@ -102,11 +102,12 @@ const GROUPS: SwitchGroup[] = [
   {
     id: 'restaurant-study',
     title: '偷师学习',
-    subtitle: '默认每 60 分钟最多尝试一次派遣，且不会偷师低于自己餐厅等级的好友；开启极速偷师后学完准点续偷。学费和访问名单在「巡查与清洁」中设置。',
+    subtitle: '默认每 60 分钟最多尝试一次派遣，仅偷师不低于自己餐厅等级好友且对应当前等级新解锁的未掌握主菜（不含配餐）；开启全菜品解锁后补齐当前等级以内所有未学主菜，八大菜系学完停止。学费和访问名单在「巡查与清洁」中设置。',
     icon: 'i-carbon-education',
     tone: 'violet',
     items: [
       ['restaurant_auto_study', '自动偷师'],
+      ['restaurant_auto_study_all_dishes', '全菜品解锁（自动在好友中偷师当前等级所有未拥有主菜，直到全部学完）'],
       ['restaurant_auto_recall_study', '偷师学完自动召回（仅限已完成、未结算）'],
       ['restaurant_auto_study_fast', '极速偷师（优先最高等级菜谱，同等级优先主菜；同等级优先普通好友；学完约 5 秒续偷）'],
     ],

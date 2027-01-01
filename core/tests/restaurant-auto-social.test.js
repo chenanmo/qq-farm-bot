@@ -10,7 +10,7 @@ function candidate(id, fee = 15, currency = 1034) {
 function fixture() {
     const gids = ['12', '13', '14', '15', '16'];
     const snapshot = {
-        info: { level: 10 }, friends: gids.map(gid => ({ gid, name: 'test' + gid })),
+        info: { level: 5 }, friends: gids.map(gid => ({ gid, name: 'test' + gid })),
         recipes: [1901001, 1901003].map(recipeId => ({ recipeId, status: 0, notMastered: true })),
         studyDispatches: [], bag: { bagType: 3, allItems: [{ itemId: 390001, uid: '77', count: 1, canUse: true }] },
     };
@@ -367,16 +367,16 @@ test('social: study scans highest restaurant-level friend first and prioritizes 
 
 test('social: skip friends whose restaurant level is lower than mine; equal or higher levels remain eligible', async () => {
     const low = fixture();
-    low.snapshot.info = { level: 10 };
-    low.snapshot.friends = [{ gid: '12', name: '低等级好友', restaurantLevel: 9 }];
+    low.snapshot.info = { level: 5 };
+    low.snapshot.friends = [{ gid: '12', name: '低等级好友', restaurantLevel: 4 }];
     const lowResult = await low.study();
     assert.equal(lowResult.changed, false);
     assert.match(lowResult.detail, /好友餐厅等级低于我 1 位/);
     assert.deepEqual(low.calls, []);
 
     const equal = fixture();
-    equal.snapshot.info = { level: 10 };
-    equal.snapshot.friends = [{ gid: '13', name: '同级好友', restaurantLevel: 10 }];
+    equal.snapshot.info = { level: 5 };
+    equal.snapshot.friends = [{ gid: '13', name: '同级好友', restaurantLevel: 5 }];
     assert.equal((await equal.study()).changed, true);
     assert.deepEqual(equal.by('enterFriend'), [{ host_gid: '13', global_scene_id: 3, reason: 2 }]);
 });
@@ -399,4 +399,72 @@ test('social: pending coin tuition is settled under budget guard on recall; diam
     assert.match(skippedResult.detail, /手动结清/);
     assert.equal(d.by('payStudyTuition').length, 0);
     assert.equal(d.quotes.length, 0);
+});
+
+test('social: default study only steals current unlocked level dishes and waits instead of falling back lower', async () => {
+    const h = fixture();
+    h.snapshot.friends = [{ gid: '12', name: 'test12', restaurantLevel: 5 }];
+    h.replies.studyCandidates = { candidates: [candidate(1901001, 15)] };
+    const result = await h.study();
+    assert.equal(result.changed, false);
+    assert.equal(h.by('dispatchStudy').length, 0);
+    assert.match(result.detail, /Lv\.5/);
+});
+
+test('social: full-dish unlock steals lower missing dishes up to current level and picks highest first', async () => {
+    const h = fixture();
+    h.auto.restaurant_auto_study_all_dishes = true;
+    h.snapshot.friends = [{ gid: '12', name: 'test12', restaurantLevel: 5 }];
+    h.snapshot.recipes = [{ recipeId: 1901003, status: 2, mastered: true, notMastered: false }];
+    h.replies.studyCandidates = { candidates: [candidate(1901001, 15), candidate(1901002, 15)] };
+    h.replies.dispatchStudy = { dispatch_id: 8, preview: candidate(1901002, 15).preview };
+    const result = await h.study();
+    assert.equal(result.changed, true);
+    assert.deepEqual(h.by('dispatchStudy'), [{ host_gid: '12', dish_id: 1901002 }]);
+});
+
+test('social: stop stealing when all eight cuisines learnable at current level are mastered', async () => {
+    const catalog = require('../dist/services/restaurant/catalog');
+    const h = fixture();
+    h.snapshot.info = { level: 1 };
+    h.snapshot.recipes = Object.entries(catalog.dishes)
+        .filter(([, dish]) => dish.level <= 1)
+        .map(([id]) => ({ recipeId: Number(id), status: 2, mastered: true, notMastered: false }));
+    const result = await h.study();
+    assert.equal(result.changed, false);
+    assert.match(result.detail, /八大菜系可学菜品已全部学完，不再偷师/);
+    assert.deepEqual(h.calls, []);
+});
+
+test('social: default study waits when current level dishes are mastered but lower ones were skipped', async () => {
+    const catalog = require('../dist/services/restaurant/catalog');
+    const h = fixture();
+    h.snapshot.recipes = Object.entries(catalog.dishes)
+        .filter(([, dish]) => dish.level === 5)
+        .map(([id]) => ({ recipeId: Number(id), status: 2, mastered: true, notMastered: false }));
+    const result = await h.study();
+    assert.equal(result.changed, false);
+    assert.match(result.detail, /5级主菜已全部掌握，等待升级或开启全菜品解锁/);
+    assert.deepEqual(h.calls, []);
+});
+
+test('social: auto study only targets main dishes and skips side dishes even in full-dish mode', async () => {
+    const h = fixture();
+    h.snapshot.info = { level: 4 };
+    h.auto.restaurant_auto_study_all_dishes = true;
+    h.snapshot.friends = [{ gid: '12', name: 'test12', restaurantLevel: 4 }];
+    h.replies.studyCandidates = { candidates: [candidate(1900402, 15), candidate(1901001, 15)] };
+    h.replies.dispatchStudy = { dispatch_id: 8, preview: candidate(1901001, 15).preview };
+    const result = await h.study();
+    assert.equal(result.changed, true);
+    assert.deepEqual(h.by('dispatchStudy'), [{ host_gid: '12', dish_id: 1901001 }]);
+
+    const d = fixture();
+    d.snapshot.info = { level: 4 };
+    d.snapshot.friends = [{ gid: '12', name: 'test12', restaurantLevel: 4 }];
+    d.replies.studyCandidates = { candidates: [candidate(1900402, 15), candidate(1901002, 15)] };
+    // 4 级最高已解锁主菜是 3 级；配餐 1900402(4级) 不参与默认偷师。
+    const defaultResult = await d.study();
+    assert.equal(defaultResult.changed, true);
+    assert.deepEqual(d.by('dispatchStudy'), [{ host_gid: '12', dish_id: 1901002 }]);
 });
