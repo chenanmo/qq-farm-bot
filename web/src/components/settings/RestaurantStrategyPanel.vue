@@ -147,7 +147,7 @@ const numeric = {
   restaurant_daily_coin_limit: ['每日美食金币上限（旧）', 0, 1000000000],
   restaurant_max_actions: ['每轮最多操作次数', 1, 30],
   restaurant_max_seconds: ['每轮时长上限（秒）', 5, 90],
-  restaurant_restock_threshold: ['触发补货库存（%）', 0, 99],
+  restaurant_restock_threshold: ['触发补货库存（%）', 0, 100],
   restaurant_restock_target: ['目标库存（%）', 1, 100],
   restaurant_coin_limit: ['美食金币单次上限', 0, 1000000000],
   restaurant_coin_daily: ['美食金币每日预算', 0, 1000000000],

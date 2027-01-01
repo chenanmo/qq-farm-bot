@@ -14,7 +14,7 @@ const { types } = require('./proto');
 const { toLong, toNum, syncServerTime, getServerTimeSec, formatDateKeyInTimeZone, log, logWarn, sleep } = require('./utils');
 const cryptoWasm = require('./crypto-wasm');
 const { GatewayTokenProvider } = require('./gateway-token');
-const { MAX_HEARTBEAT_MISSES, shouldTerminateForHeartbeat } = require('./keepalive-policy');
+const { resolveHeartbeatPolicy, shouldTerminateForHeartbeat } = require('./keepalive-policy');
 const { countBlockingQueuedRequests, shouldLogRequestPressure } = require('./request-pressure');
 const {
     LOW_PRIORITY_IDLE_POLL_MS,
@@ -189,6 +189,7 @@ const gatewayTokens = new GatewayTokenProvider();
 let lastHeartbeatMono = performance.now();
 let lastInboundMono = performance.now();
 let heartbeatMissCount = 0;
+let heartbeatSilentMissCount = 0;
 
 function settleQueuedRequest(request: QueuedRequest, error?: Error, value?: { body: Buffer; meta: any }): void {
     if (request.settled) return;
@@ -301,8 +302,6 @@ function drainRequestQueue(): void {
             continue;
         }
 
-        const seq = clientSeq;
-        request.seq = seq;
         if (isBusinessPacedClass(request.requestClass)) lastBusinessSentMono = performance.now();
         const pending: PendingRequest | undefined = request.expectReply ? {
             serviceName: request.serviceName,
@@ -325,11 +324,11 @@ function drainRequestQueue(): void {
                 }
                 return;
             }
-            pendingCallbacks.delete(seq);
+            if (request.seq !== null) pendingCallbacks.delete(request.seq);
             settleQueuedRequest(request, new Error(`发送失败: ${request.methodName}`));
             drainRequestQueue();
         }).catch((error: any) => {
-            pendingCallbacks.delete(seq);
+            if (request.seq !== null) pendingCallbacks.delete(request.seq);
             settleQueuedRequest(request, error instanceof Error ? error : new Error(String(error)));
             drainRequestQueue();
         });
@@ -414,9 +413,18 @@ function getDailyShareInfo(id: number): any {
     return state?.dateKey === dateKey ? { ...state } : { shareCount: '0', claimed: false, dateKey };
 }
 
-async function loginGameScene(globalSceneId: number): Promise<any> {
+const MIN_SCENE_LOGIN_GAP_MS = 2000;
+let lastSceneLoginAt = 0;
+async function loginGameScene(globalSceneId: number, options: { requestClass?: RequestClass; timeoutMs?: number } = {}): Promise<any> {
+    // 场景切换加最小间隔，避免餐厅/牧场在极短时间内反复切入切出被网关判定异常而静默断流。
+    const waitMs = lastSceneLoginAt + MIN_SCENE_LOGIN_GAP_MS - Date.now();
+    if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+    lastSceneLoginAt = Date.now();
     const body = types.PlayerSceneLoginRequest.encode({ global_scene_id: globalSceneId }).finish();
-    const response = await sendMsgAsync('gamepb.globalscenepb.GlobalSceneService', 'PlayerSceneLogin', body);
+    const sendOptions: SendMsgOptions = {};
+    if (options.requestClass) sendOptions.requestClass = options.requestClass;
+    if (options.timeoutMs) sendOptions.timeoutMs = options.timeoutMs;
+    const response = await sendMsgAsync('gamepb.globalscenepb.GlobalSceneService', 'PlayerSceneLogin', body, sendOptions);
     const scene = types.PlayerSceneLoginReply.decode(response.body);
     const data = globalSceneId === 2 ? scene.big_farm_scene_ext_data
         : globalSceneId === 3 ? scene.restaurant_scene_ext_data : scene.farm_scene_ext_data;
@@ -453,56 +461,61 @@ async function fetchUserSettings(): Promise<void> {
 }
 
 // ============ 消息编解码 ============
-async function encodeMsg(serviceName: string, methodName: string, bodyBytes: Buffer, clientSeqValue: number): Promise<Buffer> {
-    let finalBody = bodyBytes || Buffer.alloc(0);
-    if (finalBody.length > 0) {
-        finalBody = await cryptoWasm.encryptBuffer(finalBody);
-    }
-    const msg = types.GateMessage.create({
-        meta: {
-            service_name: serviceName,
-            method_name: methodName,
-            message_type: 1,
-            client_seq: toLong(clientSeqValue),
-            server_seq: toLong(serverSeq),
-        },
-        body: finalBody,
-        token: gatewayTokens.next(),
-    });
-    return types.GateMessage.encode(msg).finish();
-}
-
 function isCurrentConnection(context: ConnectionContext): boolean {
     return currentConnection === context && ws === context.socket && !context.finalized;
 }
 
-async function sendMsg(context: ConnectionContext, serviceName: string, methodName: string, bodyBytes: Buffer, pending?: PendingRequest, hooks?: Pick<SendMsgOptions, 'prepareSend' | 'beforeSend' | 'onSent'> & { settled?: boolean }): Promise<boolean> {
+async function sendMsg(context: ConnectionContext, serviceName: string, methodName: string, bodyBytes: Buffer, pending?: PendingRequest, hooks?: Pick<SendMsgOptions, 'prepareSend' | 'beforeSend' | 'onSent'> & { settled?: boolean; seq?: number | null }): Promise<boolean> {
     if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
         log('系统', '[WS] 连接未打开');
         return false;
     }
-    const seq = clientSeq;
-    clientSeq += 1;
-    // 加密前登记在途请求，确保排队器能准确计算并发槽位。
-    if (pending) pendingCallbacks.set(seq, pending);
-    const write = async () => {
-        const encoded = await encodeMsg(serviceName, methodName, bodyBytes, seq);
-        if (hooks?.settled || (pending && pendingCallbacks.get(seq) !== pending)) return false;
+    // 所有出站帧共用一条写入链：加密、分配 client_seq、socket.send 必须按同一顺序完成。
+    // 否则并发请求（或空包请求）会抢在慢加密请求前发出，产生乱序/跳号，导致网关静默丢弃整条连接。
+    const write = async (): Promise<boolean> => {
+        if (hooks?.settled) return false;
+        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+            log('系统', '[WS] 连接未打开');
+            if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+            return false;
+        }
         if (hooks?.prepareSend) {
             await hooks.prepareSend();
-            if (hooks?.settled || (pending && pendingCallbacks.get(seq) !== pending)) return false;
-        }
-        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
-            if (pending) {
-                pendingCallbacks.delete(seq);
-                pending.callback(new Error(`连接未打开: ${methodName}`));
+            if (hooks.settled) return false;
+            if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+                if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+                return false;
             }
-            return false;
         }
         const blocked = hooks?.beforeSend?.();
         if (blocked) throw blocked;
+        let finalBody = bodyBytes || Buffer.alloc(0);
+        if (finalBody.length > 0) finalBody = await cryptoWasm.encryptBuffer(finalBody);
+        // 加密期间若请求已超时/被取消，直接放弃，不占用也不跳过 client_seq。
+        if (hooks?.settled) return false;
+        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+            if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+            return false;
+        }
+        const seq = clientSeq;
+        const msg = types.GateMessage.create({
+            meta: {
+                service_name: serviceName,
+                method_name: methodName,
+                message_type: 1,
+                client_seq: toLong(seq),
+                server_seq: toLong(serverSeq),
+            },
+            body: finalBody,
+            token: gatewayTokens.next(),
+        });
+        const encoded = types.GateMessage.encode(msg).finish();
+        if (pending) pendingCallbacks.set(seq, pending);
+        if (hooks) hooks.seq = seq;
         try {
             context.socket.send(encoded);
+            // 只有真正写入 socket 才推进序号，取消/被守卫拦截/失败的请求不会留下跳号。
+            clientSeq = seq + 1;
             recordSentTrace(seq, methodName);
             hooks?.onSent?.();
         } catch (err: any) {
@@ -514,9 +527,7 @@ async function sendMsg(context: ConnectionContext, serviceName: string, methodNa
         }
         return true;
     };
-    // 宿主内的业务发送可能等待后端确认，按已经分配的序号写入同一条连接。
-    if (process.env.FARM_GATEWAY_WORKER !== '1') return write();
-    const result = (context.writeTail || Promise.resolve()).then(write);
+    const result = (context.writeTail || Promise.resolve()).then(write, write);
     context.writeTail = result.then(() => {}, () => {});
     return result;
 }
@@ -629,6 +640,7 @@ function handleMessage(data: Buffer): void {
         const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
         const msg = types.GateMessage.decode(buf);
         lastInboundMono = performance.now();
+        heartbeatSilentMissCount = 0;
         const meta = msg.meta;
         if (!meta) return;
 
@@ -1143,6 +1155,7 @@ function startHeartbeat(context: ConnectionContext): void {
     lastHeartbeatMono = performance.now();
     lastInboundMono = performance.now();
     heartbeatMissCount = 0;
+    heartbeatSilentMissCount = 0;
 
     networkScheduler.setIntervalTask('heartbeat_interval', CONFIG.heartbeatInterval, async () => {
         if (!isCurrentConnection(context) || context.phase !== 'online' || !userState.gid) return;
@@ -1161,14 +1174,16 @@ function startHeartbeat(context: ConnectionContext): void {
             networkEvents.emit('sessionTelemetry');
             const recoveredMisses = heartbeatMissCount;
             const heartbeatOutageMs = Math.max(0, performance.now() - lastHeartbeatMono);
+            const { maxMisses } = resolveHeartbeatPolicy();
             if (recoveredMisses > 0) {
-                logWarn('心跳', `心跳恢复: 连续 ${recoveredMisses}/${MAX_HEARTBEAT_MISSES} 次未响应后重新收到回包，`
+                logWarn('心跳', `心跳恢复: 连续 ${recoveredMisses}/${maxMisses} 次未响应后重新收到回包，`
                     + `静默 ${Math.round(heartbeatOutageMs / 1000)}s`, {
                     gid: userState.gid, event: 'heartbeat_recovered', misses: recoveredMisses,
                 });
             }
             lastHeartbeatMono = performance.now();
             heartbeatMissCount = 0;
+            heartbeatSilentMissCount = 0;
             try {
                 const reply = types.HeartbeatReply.decode(replyBody);
                 if (reply.server_time) syncServerTime(toNum(reply.server_time));
@@ -1177,23 +1192,28 @@ function startHeartbeat(context: ConnectionContext): void {
             if (!isCurrentConnection(context)) return;
             heartbeat.failures += 1;
             heartbeatMissCount += 1;
+            heartbeatSilentMissCount += 1;
             const now = performance.now();
             const inboundSilenceMs = Math.max(0, now - lastInboundMono);
             const heartbeatSilenceMs = Math.max(0, now - lastHeartbeatMono);
+            const { maxMisses } = resolveHeartbeatPolicy();
+            const silentMissText = heartbeatSilentMissCount !== heartbeatMissCount
+                ? `, 静默失拍 ${heartbeatSilentMissCount}/${maxMisses}`
+                : '';
             logWarn(
                 '心跳',
-                `心跳未响应 (miss=${heartbeatMissCount}/${MAX_HEARTBEAT_MISSES}, `
+                `心跳未响应 (miss=${heartbeatMissCount}/${maxMisses}${silentMissText}, `
                 + `heartbeat=${Math.round(heartbeatSilenceMs / 1000)}s, inbound=${Math.round(inboundSilenceMs / 1000)}s, `
                 + `pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()}, `
                 + `最近出站[${formatRecentSentRequests(10)}])`,
                 { gid: userState.gid },
             );
-            if (!shouldTerminateForHeartbeat(heartbeatMissCount, inboundSilenceMs)) return;
+            if (!shouldTerminateForHeartbeat(heartbeatSilentMissCount, inboundSilenceMs)) return;
 
             log('心跳', '连续心跳超时且连接无入站数据，账号将停止运行...');
             finalizeConnection(context, {
                 source: 'heartbeat_timeout',
-                reason: `${Math.round(inboundSilenceMs / 1000)}s 无入站数据，连续 ${heartbeatMissCount} 次心跳失败`,
+                reason: `${Math.round(inboundSilenceMs / 1000)}s 无入站数据，连续 ${heartbeatSilentMissCount} 次心跳失败`,
             });
             try { (context.socket as any).terminate(); } catch {}
         }
@@ -1231,6 +1251,7 @@ function getConnectionDiagnostics(context: ConnectionContext | null) {
         lastInboundAgeMs: Math.max(0, performance.now() - lastInboundMono),
         lastHeartbeatAgeMs: Math.max(0, performance.now() - lastHeartbeatMono),
         heartbeatMissCount,
+        heartbeatSilentMissCount,
         pendingRequests: describePendingRequests(),
         queuedRequests: describeQueuedRequests(),
         ace: context?.phase === 'online' ? getAceDiagnostics() : null,
@@ -1287,6 +1308,7 @@ function connect(code: string | null, onLoginSuccess?: () => void): void {
     lastInboundMono = performance.now();
     lastHeartbeatMono = performance.now();
     heartbeatMissCount = 0;
+    heartbeatSilentMissCount = 0;
     const clientVersion = getClientVersion();
     const url = new URL(CONFIG.serverUrl);
     url.search = new URLSearchParams({
