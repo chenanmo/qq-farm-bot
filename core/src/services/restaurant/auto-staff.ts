@@ -787,6 +787,146 @@ export async function autoHire(auto: any, guard: any) {
     return { changed: true, detail: notices.join('；') };
 }
 
+const PERMANENT_HIRE_THRESHOLD_MS = 4 * 3600_000;
+const PERMANENT_HIRE_SECONDS = 24 * 3600;
+
+function permanentIdentity(employee: any): { source: 1, role: number, cfgId: number } | { source: 2, role: number, targetId: string } | null {
+    const role = Number(employee?.role);
+    if (![1, 2, 3].includes(role)) return null;
+    const cfgId = Number(employee?.staffCfgId) || 0;
+    const uid = employmentId(employee?.person?.uid);
+    let source = Number(employee?.person?.source) || 0;
+    if (![1, 2].includes(source)) source = cfgId > 0 && !uid ? 1 : uid ? 2 : 0;
+    if (source === 1 && positive(cfgId)) return { source: 1, role, cfgId };
+    if (source === 2 && uid) return { source: 2, role, targetId: uid };
+    return null;
+}
+
+function candidateMatchesEmployee(candidate: any, identity: NonNullable<ReturnType<typeof permanentIdentity>>): boolean {
+    if (Number(candidate?.type) !== identity.source) return false;
+    if (identity.source === 1) {
+        return Number(candidate?.staffCfgId) === identity.cfgId && Number(candidate?.workingJob) === identity.role;
+    }
+    const gid = employmentId(candidate?.person?.uid);
+    const workingJob = Number(candidate?.workingJob) || 0;
+    return gid === identity.targetId && (workingJob === 0 || workingJob === identity.role);
+}
+
+function selectPermanentHireOption(candidate: any, auto: any, availableCoins: number): any {
+    const cap = auto?.restaurant_hire_limit ?? 0;
+    const perAction = auto?.restaurant_coin_limit ?? 0;
+    for (const option of Array.isArray(candidate?.options) ? candidate.options : []) {
+        if (!option?.wagePresent || !positive(option.optionId) || option.durationSec !== PERMANENT_HIRE_SECONDS) continue;
+        if (option.wage === 0) return option;
+        if (!positive(option.wage) || !positive(cap) || option.wage > cap) continue;
+        if (perAction > 0 && option.wage > perAction) continue;
+        if (option.wage > availableCoins) continue;
+        return option;
+    }
+    return null;
+}
+
+/** 永久雇佣：在岗员工剩余时间不足 4 小时时，解雇并立即以 24 小时重新雇佣同一员工。 */
+export async function autoPermanentHire(auto: any, guard: any) {
+    if (auto?.restaurant_auto_hire_permanent !== true) return skipped('未开启永久雇佣');
+    const { getRestaurantState, operateRestaurant } = require('./index');
+    const gid = employmentId(getUserState().gid);
+    if (!gid) throw Error('餐厅账号未确认');
+    const notices: string[] = [];
+    const skippedReasons: string[] = [];
+    const attempted = new Set<string>();
+    const maxRounds = 20;
+
+    for (let step = 0; step < maxRounds; step++) {
+        const state = await getRestaurantState('work');
+        if (!state?.exists || !state.employ) {
+            if (notices.length) break;
+            return skipped('员工数据不可用');
+        }
+        const nowMs = getServerTimeSec() * 1000;
+        const due = (Array.isArray(state.employees) ? state.employees : []).find((employee: any) => {
+            const id = employmentId(employee?.employmentId);
+            if (!id || attempted.has(id)) return false;
+            const expireAtMs = Number(employee?.expireAtMs) || 0;
+            if (!positive(expireAtMs)) return false;
+            return expireAtMs - nowMs < PERMANENT_HIRE_THRESHOLD_MS;
+        });
+        if (!due) break;
+        const employment = employmentId(due.employmentId);
+        attempted.add(employment);
+        const name = String(due.name || `员工 ${employment}`);
+        const role = Number(due.role);
+        if (![1, 2, 3].includes(role)) {
+            skippedReasons.push(`${name}：岗位未知`);
+            continue;
+        }
+        if (state.candidateError) {
+            skippedReasons.push('人才市场数据不可用');
+            break;
+        }
+        const identity = permanentIdentity(due);
+        if (!identity) {
+            skippedReasons.push(`${name}：无法确认候选人`);
+            continue;
+        }
+        const candidates = Array.isArray(state.candidates) ? state.candidates : [];
+        const candidate = candidates.find((entry: any) => candidateMatchesEmployee(entry, identity));
+        if (!candidate) {
+            skippedReasons.push(`${name}：未找到可重新雇佣的候选人`);
+            continue;
+        }
+        const availableCoins = await guard.availableCoins();
+        const option = selectPermanentHireOption(candidate, auto, availableCoins);
+        if (!option) {
+            skippedReasons.push(`${name}：没有符合预算的 24 小时报价`);
+            continue;
+        }
+        const policy = { gid, wage: option.wage, seconds: PERMANENT_HIRE_SECONDS, end: 0 };
+        const payload: any = { role, source: identity.source, optionId: option.optionId, [AUTO_STAFF]: policy };
+        if (identity.source === 1) payload.staffCfgId = identity.cfgId;
+        else payload.targetId = identity.targetId;
+        const identityKey = identity.source === 1 ? String(identity.cfgId) : identity.targetId;
+        let result: any;
+        try {
+            result = await guard.perform({
+                key: `permanent:${identity.source}:${identityKey}:${role}`,
+                label: '永久雇佣' + roleName(role),
+                currency: FOOD_COIN,
+                amount: option.wage,
+            }, async () => {
+                await operateRestaurant('dismissStaff', { employmentId: employment });
+                const fresh = await getRestaurantState('work');
+                if (!fresh?.exists || !fresh.employ || fresh.candidateError) throw Error('解雇后无法确认人才市场');
+                const rehire = (Array.isArray(fresh.candidates) ? fresh.candidates : [])
+                    .find((entry: any) => candidateMatchesEmployee(entry, identity) && entry.state === 1);
+                if (!rehire) throw Error('解雇后未找到可重新雇佣的同一员工');
+                const unchanged = (Array.isArray(rehire.options) ? rehire.options : []).some((entry: any) =>
+                    Number(entry.optionId) === Number(option.optionId)
+                    && entry.durationSec === PERMANENT_HIRE_SECONDS
+                    && entry.wagePresent === true
+                    && Number(entry.wage) === Number(option.wage));
+                if (!unchanged) throw Error('解雇后 24 小时雇佣报价已变化');
+                return operateRestaurant('hire', payload);
+            });
+        } catch (cause) {
+            throw cause;
+        }
+        if (!result) {
+            skippedReasons.push(`${name}：预算或重复提交保护拦截`);
+            break;
+        }
+        notices.push(`${name}：${result.notice || `已重新雇佣 24 小时（${roleName(role)}）`}`);
+    }
+
+    if (!notices.length) {
+        if (skippedReasons.length) {
+            log?.('餐厅', `永久雇佣跳过：${skippedReasons.join('；')}`, { module: 'restaurant', event: 'restaurant_auto_hire_permanent', result: 'skip' });
+        }
+        return skipped(skippedReasons[0] || '没有剩余时间不足 4 小时的员工');
+    }
+    return { changed: true, detail: notices.join('；') };
+}
+
 export async function autoClaimWage(guard: any) {
     const { getRestaurantState, operateRestaurant } = require('./index');
     const state = await getRestaurantState('work');

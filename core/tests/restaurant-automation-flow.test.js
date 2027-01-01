@@ -180,6 +180,18 @@ test('startRestaurantTimer plugs into the unified scheduler, replaces the interv
     assert.equal(h.module.nextRunAt(), Infinity);
 });
 
+test('startRestaurantTimer uses a random interval range in minutes', async () => {
+    const h = harness();
+    const scheduler = { has: () => false, clear() {}, setTimeoutTask() {}, setIntervalTask() {} };
+    h.module.startRestaurantTimer(scheduler, () => true, () => {}, () => true, false);
+    h.auto.restaurant_interval_min_minutes = 10;
+    h.auto.restaurant_interval_max_minutes = 20;
+    const now = Date.now();
+    h.module.startRestaurantTimer(scheduler, () => true, () => {}, () => true, true);
+    const delay = h.module.nextRunAt() - now;
+    assert.ok(delay >= 10 * 60000 - 1000 && delay <= 20 * 60000 + 1000, '随机间隔应在 10–20 分钟内: ' + delay);
+});
+
 test('an unconfirmed exit from a friend restaurant halts the tick before dispatch', async () => {
     const h = harness({ restaurant_auto_patrol: true, restaurant_auto_study: true, restaurant_friend_gids: ['42'] });
     h.useRealVisit();

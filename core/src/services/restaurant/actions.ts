@@ -36,6 +36,7 @@ const LABELS: Record<string, string> = {
     hire: '雇佣员工',
     changeStaffJob: '调整员工岗位',
     rebalanceStaffJobs: '按灶台配比调整员工岗位',
+    dismissStaff: '解雇员工',
     cleanTrash: '清理餐厅垃圾',
     cleanSocialItems: '清理餐厅社交物品',
     processOrders: '处理餐厅订单',
@@ -480,6 +481,22 @@ async function operate(action: string, input: any = {}): Promise<any> {
             const name = model.str(updated?.profile?.name) || model.str(before.staff?.profile?.name) || `员工 ${staffId}`;
             notice = `已将 ${name} 从${model.roleName(before.from)}调整为${model.roleName(job)}`;
             event = 'restaurant_change_staff_job';
+            completed = 1;
+            break;
+        }
+        case 'dismissStaff': {
+            const staffAuto = require('./auto-staff');
+            const employmentIdValue = staffAuto.employmentId(payload.employmentId ?? payload.employment_id);
+            if (!employmentIdValue) throw error('RESTAURANT_INVALID_INPUT', '员工雇佣编号无效');
+            const reply = await rpc('dismissStaff', { employment_id: employmentIdValue }, true);
+            const returned = staffAuto.employmentId(reply?.employment_id);
+            if (returned && returned !== employmentIdValue) {
+                throw Object.assign(error('RESTAURANT_DISMISS_UNCONFIRMED', '解雇回执与员工不符，请核对在岗状态'), { outcomeUnknown: true });
+            }
+            rewards = reply?.refund && model.num(reply.refund.id) > 0 && model.num(reply.refund.count) > 0
+                ? model.mapItemChanges([reply.refund]) : [];
+            notice = `已解雇员工${rewards.length ? `，返还 ${rewards.map((r: any) => `${r.name} ×${r.amount}`).join('、')}` : ''}`;
+            event = 'restaurant_dismiss_staff';
             completed = 1;
             break;
         }

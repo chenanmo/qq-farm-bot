@@ -71,7 +71,7 @@ async function readSnapshot(view: string = 'overview'): Promise<any> {
 
     const recipeResult = needRecipes ? await optional('菜谱进度', () => rpc('recipeAll')) : { ok: true, data: null };
     const employResult = needEmploy ? await optional('员工概览', () => rpc('employOverview')) : { ok: true, data: null };
-    const candidateResult = needEmploy || needFriendDirectory ? await optional('人才市场', () => rpc('candidates')) : { ok: true, data: null };
+    const candidateResult = needEmploy || needFriendDirectory || needStudy ? await optional('人才市场', () => rpc('candidates')) : { ok: true, data: null };
     const recordsResult = needEmploy ? await optional('雇佣记录', () => rpc('records')) : { ok: true, data: null };
     const taskResult = needTasks ? await optional('餐厅任务', () => rpc('tasks', { global_scene_id: 3 })) : { ok: true, data: null };
     const studyResult = needStudy ? await optional('偷师进度', () => rpc('studyDispatches')) : { ok: true, data: null };

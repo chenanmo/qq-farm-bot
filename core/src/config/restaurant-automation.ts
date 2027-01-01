@@ -10,6 +10,14 @@ export function normalizeRestaurantCheckMinutes(value: unknown): number {
     return Math.min(RESTAURANT_CHECK_MINUTES_LIMITS.max, Math.max(RESTAURANT_CHECK_MINUTES_LIMITS.min, parsed));
 }
 
+/** 巡查随机间隔范围（分钟）；旧配置只有 restaurant_interval_minutes 时沿用为固定间隔。 */
+export function resolveRestaurantIntervalRange(auto: any): { min: number, max: number } {
+    const legacy = normalizeRestaurantCheckMinutes(auto?.restaurant_interval_minutes ?? auto?.restaurant_check_minutes);
+    const min = auto?.restaurant_interval_min_minutes === undefined ? legacy : normalizeRestaurantCheckMinutes(auto.restaurant_interval_min_minutes);
+    const max = auto?.restaurant_interval_max_minutes === undefined ? legacy : normalizeRestaurantCheckMinutes(auto.restaurant_interval_max_minutes);
+    return min <= max ? { min, max } : { min: max, max: min };
+}
+
 // 额度为 0 时不授权相应货币的自动支出。
 export const RESTAURANT_LIMITS = {
     restaurant_max_actions: [10, 1, 30],

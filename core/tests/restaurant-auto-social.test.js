@@ -70,16 +70,23 @@ function fixture() {
     };
 }
 
-test('social: empty allowlist, missing cache, blacklist, self and malformed GIDs never cause visits', async () => {
+test('social: patrol requires allowlist while study scans all non-blacklisted friends', async () => {
     const h = fixture();
     h.auto.restaurant_friend_gids = [];
     await h.visit();
-    await h.study();
-    h.snapshot.friends.push({ gid: '1' });
+    assert.deepEqual(h.calls, []);
+    h.snapshot.friends.push({ gid: '1' }, { gid: '22' }, { gid: '-3' }, { gid: '0' }, { gid: '9223372036854775808' });
     h.auto.restaurant_friend_gids = ['1', '22', '12', '-3', '0'];
     h.auto.restaurant_friend_blacklist = ['12'];
     await h.visit();
+    assert.deepEqual(h.by('enterFriend').map(v => v.host_gid), ['22']);
+    h.calls.length = 0;
     await h.study();
+    assert.deepEqual(h.by('enterFriend').map(v => v.host_gid), ['13']);
+    h.calls.length = 0;
+    h.auto.restaurant_friend_blacklist = ['12', '13', '14', '15', '16', '22'];
+    const blocked = await h.study();
+    assert.equal(blocked.changed, false);
     assert.deepEqual(h.calls, []);
 });
 
@@ -216,9 +223,11 @@ test('social: start the study cooldown only on the first sent visit, never on lo
     h.snapshot.studyDispatches = [1, 1, 2].map(status => ({ status }));
     await run();
     h.snapshot.studyDispatches = [];
-    h.auto.restaurant_friend_gids = [];
+    h.auto.restaurant_friend_blacklist = ['12', '13', '14', '15', '16'];
     await run();
-    h.auto.restaurant_friend_gids = ['12', '13'];
+    assert.equal(attempts, 0);
+    assert.deepEqual(h.calls, []);
+    h.auto.restaurant_friend_blacklist = ['14', '15', '16'];
     await assert.rejects(runWithSendContext({ check: () => new Error('cancelled'), onSent() {} }, run), /cancelled/);
     assert.equal(attempts, 0);
     assert.deepEqual(h.calls, []);
@@ -228,23 +237,33 @@ test('social: start the study cooldown only on the first sent visit, never on lo
     assert.equal(attempts, 1);
 });
 
-test('social: require explicit permitted tuition, small enough for limit and balance; a blocked guard stops writes', async () => {
+test('social: require explicit permitted tuition within balance; study_limit no longer caps tuition; a blocked guard stops writes', async () => {
     const h = fixture();
+    h.snapshot.friends = [{ gid: '12', name: 'test12' }];
     const missing = candidate(1901003);
     delete missing.preview.max_tuition;
     h.replies.studyCandidates.candidates = [missing, candidate(1901003, 2, 1002), candidate(1901003, 21)];
-    await h.study();
-    h.replies.studyCandidates.candidates = [candidate(1901003)];
-    h.guard.availableCoins = async () => 14;
-    await h.study();
-    h.auto.restaurant_study_limit = 0;
-    h.guard.availableCoins = async () => 600;
+    h.guard.availableCoins = async () => 20;
     await h.study();
     assert.equal(h.quotes.length, 0);
-    h.guard.perform = async () => null;
-    h.replies.studyCandidates.candidates = [candidate(1901003, 0)];
-    await h.study();
     assert.equal(h.by('dispatchStudy').length, 0);
+
+    const low = fixture();
+    low.snapshot.friends = [{ gid: '12', name: 'test12' }];
+    low.auto.restaurant_study_limit = 1;
+    low.replies.studyCandidates.candidates = [candidate(1901003, 15)];
+    low.guard.availableCoins = async () => 100;
+    assert.equal((await low.study()).changed, true);
+    assert.equal(low.quotes.length, 1);
+    assert.equal(low.quotes[0].amount, 15);
+    assert.equal(low.by('dispatchStudy').length, 1);
+
+    const blocked = fixture();
+    blocked.snapshot.friends = [{ gid: '12', name: 'test12' }];
+    blocked.guard.perform = async () => null;
+    blocked.replies.studyCandidates.candidates = [candidate(1901003, 0)];
+    await blocked.study();
+    assert.equal(blocked.by('dispatchStudy').length, 0);
 });
 
 test('social: no dispatch on missing quote, allow a confirmed free lesson and reject a changed receipt', async () => {
@@ -280,7 +299,7 @@ test('social: uncertain entry and cancelled reads still leave; a failed exit pre
     assert.equal(h.by('enterFriend').length, 3);
 });
 
-test('social: keep int64 GIDs exact and never broaden permissions when the cache is partial or lists are cleared', async () => {
+test('social: keep int64 GIDs exact; patrol requires allowlist while study skips invalid IDs', async () => {
     const h = fixture();
     const max = '9223372036854775807';
     h.snapshot.friends = [{ gid: Number(max) }, { gid: max }, { gid: '9223372036854775808' }, { gid: '16' }];
@@ -291,8 +310,10 @@ test('social: keep int64 GIDs exact and never broaden permissions when the cache
     h.auto.restaurant_friend_gids = [];
     h.auto.restaurant_friend_blacklist = [];
     await h.visit();
-    await h.study();
     assert.equal(h.by('enterFriend').length, 1);
+    await h.study();
+    assert.deepEqual(h.by('enterFriend').slice(1).map(x => x.host_gid), [max]);
+    assert.equal(h.by('studyCandidates')[0].host_gid, max);
 });
 
 test('social: task robot restaurant is prioritized with host_type=1 and only its requested dish is chosen', async () => {
@@ -316,16 +337,48 @@ test('social: task robot restaurant is prioritized with host_type=1 and only its
 test('social: bot friend is auto-included in study with host_type=1 but patrol never enters robot restaurants', async () => {
     const h = fixture();
     const bot = { gid: '88', name: '机器人好友', avatarUrl: 'https://example.com/img_botHead1.png' };
-    h.snapshot.friends.push(bot);
+    h.snapshot.friends = [bot];
     h.auto.restaurant_friend_gids = ['88'];
     await h.visit();
     assert.equal(h.calls.length, 0, '巡查应跳过机器人餐厅');
     h.auto.restaurant_friend_gids = [];
     await h.study();
     assert.deepEqual(h.by('enterFriend'), [{ host_gid: '88', global_scene_id: 3, host_type: 1, reason: 2 }]);
-    assert.ok(h.by('studyCandidates').every(body => body.host_type === 1));
-    assert.ok(h.by('dispatchStudy').every(body => body.host_type === 1));
-    assert.ok(h.by('leaveFriend').every(body => body.host_type === 1));
+    assert.deepEqual(h.by('studyCandidates'), [{ host_gid: '88', host_type: 1 }]);
+    assert.deepEqual(h.by('dispatchStudy'), [{ host_gid: '88', dish_id: 1901003, host_type: 1 }]);
+    assert.deepEqual(h.by('leaveFriend'), [{ host_gid: '88', global_scene_id: 3, host_type: 1 }]);
+});
+
+test('social: study scans highest restaurant-level friend first and prioritizes the highest unlocked dish', async () => {
+    const h = fixture();
+    h.snapshot.info = { level: 31 };
+    h.snapshot.friends = [
+        { gid: '12', name: '低等级好友', restaurantLevel: 8 },
+        { gid: '16', name: '最高等级好友', restaurantLevel: 31 },
+    ];
+    h.replies.studyCandidates = { candidates: [candidate(1901015, 15), candidate(1901016, 15)] };
+    h.replies.dispatchStudy = { dispatch_id: 8, preview: candidate(1901016).preview };
+    const result = await h.study();
+    assert.equal(result.changed, true);
+    assert.deepEqual(h.by('enterFriend'), [{ host_gid: '16', global_scene_id: 3, reason: 2 }]);
+    assert.deepEqual(h.by('dispatchStudy'), [{ host_gid: '16', dish_id: 1901016 }]);
+    assert.match(result.detail, /Lv\.31/);
+});
+
+test('social: skip friends whose restaurant level is lower than mine; equal or higher levels remain eligible', async () => {
+    const low = fixture();
+    low.snapshot.info = { level: 10 };
+    low.snapshot.friends = [{ gid: '12', name: '低等级好友', restaurantLevel: 9 }];
+    const lowResult = await low.study();
+    assert.equal(lowResult.changed, false);
+    assert.match(lowResult.detail, /好友餐厅等级低于我 1 位/);
+    assert.deepEqual(low.calls, []);
+
+    const equal = fixture();
+    equal.snapshot.info = { level: 10 };
+    equal.snapshot.friends = [{ gid: '13', name: '同级好友', restaurantLevel: 10 }];
+    assert.equal((await equal.study()).changed, true);
+    assert.deepEqual(equal.by('enterFriend'), [{ host_gid: '13', global_scene_id: 3, reason: 2 }]);
 });
 
 test('social: pending coin tuition is settled under budget guard on recall; diamond tuition waits for manual confirmation', async () => {
