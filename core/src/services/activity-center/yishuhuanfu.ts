@@ -26,6 +26,13 @@ export {};
 
 /** 未取证的字段一律不做语义断言，相关常量集中在这里，便于后续校正。 */
 const YSHF_GROUP_ID = '2026111707';
+const YSHF_ENDED_AT_SEC = Math.floor(Date.parse('2026-12-10T00:00:00+08:00') / 1000);
+
+/** 活动已结束（2026-12-09 后不再查询服务端或读取背包）。 */
+function isYishuHuanfuEnded(nowSec?: number): boolean {
+    const now = Number(nowSec) > 0 ? Number(nowSec) : Math.floor(Date.now() / 1000);
+    return now >= YSHF_ENDED_AT_SEC;
+}
 const YSHF_ACTIVITY_ID = '2026111708';
 const YSHF_SEED_ITEM_ID = '20307';
 const YSHF_SWEET_POTATO_ITEM_ID = '1032';
@@ -596,14 +603,21 @@ function createYishuHuanfuActivityService(deps: any) {
         balanceRetries?: number;
         balanceStaleMaxMs?: number;
     } = {}) {
+        if (isYishuHuanfuEnded(getServerTimeSec())) {
+            throw businessError('YSHF_INACTIVE', '以薯换福活动已结束');
+        }
         const groupReply = await queryYshfGroupReply();
+        const activity = findMainModule(groupReply)?.activity;
+        const active = !!activity && activityWindowIsActive(activity);
         // 写操作后、以及进程里还没有任何成功值时，同步单次读一次（不重试）。
         // 其余情况只读内存，快照不会被 Bag 拖住，也不会出现并发快照互相覆盖。
         // 自动任务需要更硬的读数：给重试次数和更宽松的 stale 窗口。
         const staleMaxMs = options.balanceStaleMaxMs ?? BALANCE_STALE_MAX_MS;
-        const balances = options.freshBalances || !freshFallback(staleMaxMs)
-            ? await refreshBalances({ retries: options.balanceRetries ?? 0, staleMaxMs })
-            : currentBalances(staleMaxMs);
+        const balances = active
+            ? (options.freshBalances || !freshFallback(staleMaxMs)
+                ? await refreshBalances({ retries: options.balanceRetries ?? 0, staleMaxMs })
+                : currentBalances(staleMaxMs))
+            : null;
         // 目录查询是独立命令，快照里不拉，避免每次刷新快照都多发一条网关请求；
         // 前端进入活动页时单独调用 queryYishuHuanfuCatalog。
         return yshfDto(groupReply, balances, null);
@@ -1386,10 +1400,12 @@ function createYishuHuanfuActivityService(deps: any) {
 
     // 进程起来后先预热一次背包。首个快照最容易被网关并发挤掉，而这时进程里还没有
     // “上次成功值”可回退，界面就会一路 "--" 到下一次成功为止。提前拉一次把兜底填上。
-    const warmupTimer: any = setTimeout(() => {
-        void refreshBalances();
-    }, 1200);
-    if (typeof warmupTimer?.unref === 'function') warmupTimer.unref();
+    if (!isYishuHuanfuEnded(getServerTimeSec())) {
+        const warmupTimer: any = setTimeout(() => {
+            void refreshBalances();
+        }, 1200);
+        if (typeof warmupTimer?.unref === 'function') warmupTimer.unref();
+    }
 
     return {
         getCurrentYishuHuanfuActivity,
@@ -1408,4 +1424,4 @@ function createYishuHuanfuActivityService(deps: any) {
     };
 }
 
-module.exports = { createYishuHuanfuActivityService };
+module.exports = { createYishuHuanfuActivityService, isYishuHuanfuEnded };
