@@ -150,6 +150,7 @@ export interface AutomationConfig {
   restaurant_auto_patrol?: boolean
   restaurant_auto_mooch?: boolean
   restaurant_auto_place_items?: boolean
+  restaurant_auto_upgrade_facilities?: boolean
   restaurant_interval_minutes?: number
   restaurant_interval_min_minutes?: number
   restaurant_interval_max_minutes?: number

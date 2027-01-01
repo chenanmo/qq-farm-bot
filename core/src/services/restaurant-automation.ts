@@ -40,6 +40,7 @@ function resetSchedule() {
     lastClaimPassAt = null;
     lastRecallBlockMsg = '';
     try { require('./restaurant/auto-social').clearStudyTuitionBlock?.(); } catch { /* ignore */ }
+    try { require('./restaurant/auto-upgrade').resetUpgradeGate?.(); } catch { /* ignore */ }
 }
 function nextRunAt() {
     return queued ? Infinity : Math.max(retryAt, Math.min(nextClaim, nextFull, nextStudyWake));
@@ -878,6 +879,8 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
                 () => autoHire(auto, guard));
             await runStep('永久雇佣员工续期', 'restaurant_auto_hire_permanent', auto.restaurant_auto_hire_permanent === true,
                 () => autoPermanentHire(auto, guard));
+            await runStep('自动升级餐厅设施', 'restaurant_auto_upgrade_facilities', auto.restaurant_auto_upgrade_facilities === true,
+                () => require('./restaurant/auto-upgrade').autoUpgradeFacilities(snapshot, auto, guard));
         }
         let recalled = false;
         let recallBlocked = false;

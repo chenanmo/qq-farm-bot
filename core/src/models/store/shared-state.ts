@@ -177,6 +177,7 @@ const DEFAULT_ACCOUNT_CONFIG: AccountConfig = {
         restaurant_auto_patrol: false,
         restaurant_auto_mooch: false,
         restaurant_auto_place_items: false,
+        restaurant_auto_upgrade_facilities: false,
         restaurant_interval_minutes: 30,
         restaurant_interval_min_minutes: 30,
         restaurant_interval_max_minutes: 30,

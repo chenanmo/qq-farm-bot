@@ -132,6 +132,8 @@ export interface AutomationConfig extends RanchAutomationConfig {
   restaurant_auto_patrol: boolean;
   restaurant_auto_mooch: boolean;
   restaurant_auto_place_items: boolean;
+  /** 餐厅设施自动升级：只花美食金币，不花钻石 */
+  restaurant_auto_upgrade_facilities: boolean;
   restaurant_auto_buy_takeout_voucher: boolean;
   restaurant_auto_buy_takeout_voucher_count: number;
   restaurant_auto_buy_takeout_diamond: boolean;
