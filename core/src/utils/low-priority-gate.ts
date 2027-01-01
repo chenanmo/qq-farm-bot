@@ -76,6 +76,8 @@ function nextBusinessBackoffMs(previousBackoffMs: number = 0): number {
 function isGatewayYieldError(error: any): boolean {
     if (!error) return false;
     if (error.name === 'GatewayBusyError') return true;
+    // 被请求缓存去重/取代的请求不进入网络，按本轮跳过处理而不是业务失败。
+    if (error.dropped === true || error.name === 'RequestDroppedError') return true;
     const message = String((error && error.message) || error || '');
     if (!message) return false;
     return message.includes('已让路')
