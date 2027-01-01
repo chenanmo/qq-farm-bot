@@ -61,7 +61,8 @@ async function readNormalBook(): Promise<any> {
  * 按图鉴展示顺序（illustratedSort）记录每只动物 giant 是否已解锁；
  * 成功收获巨无霸后由 actions 调用 invalidateBookTargetCache()，下次巡查重新拉取。
  */
-interface GiantBookTarget { fruitId: number; animalId: number; unlocked: boolean }
+interface GiantBookTarget { fruitId: number; animalId: number; completed: boolean }
+const MAX_GIANT_TIER = Math.max(...tiers.map(row => Number(row.tier) || 0));
 let giantTargetCache: { entries: GiantBookTarget[] } | null = null;
 
 function buildGiantTargets(normal: any): GiantBookTarget[] {
@@ -73,7 +74,11 @@ function buildGiantTargets(normal: any): GiantBookTarget[] {
         const cfg = animalByProduct.get(fruitId);
         // 以 MCAnimalMutation 为准：鸡没有巨大化变异，不能作为刷巨无霸的目标。
         if (!cfg?.id || !giantProducts.has(fruitId)) continue;
-        out.push({ fruitId, animalId: Number(cfg.id), unlocked: !!entry.giant?.unlocked });
+        // 巨大化分 1~4 级（匀称→超重→极重→巨无霸）；低等级也会点亮图鉴，
+        // 只要还没达到最终等级巨无霸，就仍需作为图鉴目标继续刷。
+        const tier = Number(entry.giant?.tier) || 0;
+        const completed = !!entry.giant?.unlocked && tier >= MAX_GIANT_TIER;
+        out.push({ fruitId, animalId: Number(cfg.id), completed });
     }
     return out;
 }
@@ -85,11 +90,16 @@ async function ensureGiantTargets(force = false): Promise<GiantBookTarget[]> {
     return giantTargetCache.entries;
 }
 
-/** 返回图鉴顺序中第一只 giant 尚未解锁的动物 ID；可按养殖类型（窝/棚）筛选，全部解锁返回 null。 */
-async function getBookTargetAnimalId(husbandryType?: string): Promise<number | null> {
+/** 返回图鉴顺序中所有尚未达成最终巨无霸等级的动物 ID；可按养殖类型（窝/棚）筛选。 */
+async function getBookTargetAnimalIds(husbandryType?: string): Promise<number[]> {
     const entries = await ensureGiantTargets();
-    return entries.find(row => !row.unlocked
-        && (!husbandryType || animalMap.get(row.animalId)?.husbandry_type === husbandryType))?.animalId ?? null;
+    return entries.filter(row => !row.completed
+        && (!husbandryType || animalMap.get(row.animalId)?.husbandry_type === husbandryType)).map(row => row.animalId);
+}
+
+/** 返回图鉴顺序中第一只尚未达成最终巨无霸等级的动物 ID；可按养殖类型（窝/棚）筛选，全部达成返回 null。 */
+async function getBookTargetAnimalId(husbandryType?: string): Promise<number | null> {
+    return (await getBookTargetAnimalIds(husbandryType))[0] ?? null;
 }
 
 function invalidateBookTargetCache(): void {
@@ -330,4 +340,4 @@ async function claimBook(plan: any): Promise<{ rewards: any[]; completed: number
     return { rewards, completed: plan.count };
 }
 
-module.exports = { getBook, prepareBookClaim, claimBook, clearGiantBookNew, getBookTargetAnimalId, ensureGiantTargets, invalidateBookTargetCache };
+module.exports = { getBook, prepareBookClaim, claimBook, clearGiantBookNew, getBookTargetAnimalId, getBookTargetAnimalIds, ensureGiantTargets, invalidateBookTargetCache };
