@@ -726,13 +726,14 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
         const { withRound } = require('./restaurant/round');
         const socket = getWs(), gid = String(getUserState().gid), day = todayKey();
         const configKeys = Object.keys(auto).filter(key => key.startsWith('restaurant_'));
-        const current = () => {
+        const currentConfigAndConnection = () => {
             if (halted || day !== todayKey() || socket !== getWs() || String(getUserState().gid) !== gid) return false;
-            if (revision !== revisionAtStart || !ready() || !checkPriority()) return false;
+            if (revision !== revisionAtStart || !ready()) return false;
             if (provided) return true;
             const actual = getAutomation();
             return configKeys.every(key => JSON.stringify(auto[key]) === JSON.stringify(actual[key]));
         };
+        const current = () => currentConfigAndConnection() && checkPriority();
         let halted = false;
         const problems: string[] = [];
         const failedDetails: string[] = [];
@@ -753,7 +754,15 @@ async function runRestaurantAutomationInner(automation: any, options: RunOptions
             try {
                 const { runWithSendContext } = require('./ranch/context');
                 const raw = await runWithSendContext({
-                    check: () => current() ? null : Error('餐厅配置或连接已变化，请重新巡查'),
+                    check: () => {
+                        if (!currentConfigAndConnection()) return Error('餐厅配置或连接已变化，请重新巡查');
+                        if (!checkPriority()) {
+                            const activeRound = currentRound();
+                            if (activeRound && !activeRound.reason) activeRound.reason = '网关繁忙或任务优先级变化，餐厅自动化已让路';
+                            return Object.assign(new Error('网关繁忙，餐厅自动化已让路'), { name: 'GatewayBusyError' });
+                        }
+                        return null;
+                    },
                     onSent: () => {},
                 }, fn);
                 const outcome: StepOutcome = typeof raw === 'string' ? keep(raw) : raw;
