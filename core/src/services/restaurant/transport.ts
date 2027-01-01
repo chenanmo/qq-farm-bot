@@ -544,6 +544,12 @@ async function inScene<T>(run: (scene: any) => Promise<T>, query?: { deadline: n
                         restored = true;
                     } catch (retryError: any) {
                         lastError = retryError;
+                        const message = String(retryError?.message || retryError || '');
+                        // 网关已经静默/拥堵时，继续补发 PlayerSceneLogin 只会把超时请求堆在心跳前面；
+                        // 留给重连后的场景恢复或后续刷新处理，避免重复失败日志。
+                        if (retryError?.name === 'GatewayBusyError' || message.includes('已让路')
+                            || message.includes('stage=pending') || message.includes('stage=queued')
+                            || message.includes('请求等待队列已满')) break;
                         logWarn('餐厅', `恢复场景 ${previous} 重试仍失败：${retryError.message}`, { module: 'restaurant', event: 'restaurant_scene_restore_retry' });
                     }
                 }

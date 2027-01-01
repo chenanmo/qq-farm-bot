@@ -107,7 +107,7 @@ function createHarness(types) {
         sendMsgAsync,
         getBag: async () => ({}),
         getSystemDateKey: () => TODAY,
-        getServerTimeSec: () => Math.floor(Date.now() / 1000),
+        getServerTimeSec: () => Math.floor(Date.parse('2026-11-30T12:00:00+08:00') / 1000),
         int64String: value => String(value ?? '0'),
         int64Number: value => Number(value || 0),
         bytesToText: value => (value ? Buffer.from(value).toString('utf8') : ''),

@@ -19,7 +19,7 @@ const { createCharityActivityService } = require('./activity-center/charity');
 const { createQixiActivityService } = require('./activity-center/qixi');
 const { createQingMeiActivityService } = require('./activity-center/qingmei');
 const { createPetDiaryService } = require('./activity-center/pet-diary');
-const { createYishuHuanfuActivityService } = require('./activity-center/yishuhuanfu');
+const { createYishuHuanfuActivityService, isYishuHuanfuEnded } = require('./activity-center/yishuhuanfu');
 const { createTravelService } = require('./activity-center/travel');
 const { createWinterWishActivityService } = require('./activity-center/winter-wish');
 const {
@@ -436,7 +436,9 @@ async function buildActivityCenterSnapshot(shopOverride: any = null) {
     const qingMeiResult = await settleRequest(getCurrentQingMeiActivity);
     const charityResult = await settleRequest(getCurrentCharityRedFlowerActivity);
     const weatherResult = await settleRequest(weatherActivityService.getCurrentWeatherActivity);
-    const yishuResult = await settleRequest(getCurrentYishuHuanfuActivity);
+    const yishuResult: SettledEntry = isYishuHuanfuEnded(getServerTimeSec())
+        ? { status: 'fulfilled', value: null }
+        : await settleRequest(getCurrentYishuHuanfuActivity);
     const rawSeason = settledValue(seasonResult);
     const season = rawSeason ? normalizeSeason(rawSeason) : null;
     const solarTerms = solarResult.status === 'fulfilled' ? normalizeSolarTerms(solarResult.value) : null;
