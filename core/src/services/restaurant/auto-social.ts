@@ -36,8 +36,8 @@ const STUDY_INCOMPLETE_RETRY_MS = 30_000;
 const STUDY_BUSY_RETRY_MS = 5 * 60_000;
 /** 临时接待位已满或刚偷过时的短降权窗口（毫秒）；若无其他可偷好友仍会兜底尝试。 */
 const STUDY_HOST_BUSY_COOLDOWN_MS = 2 * 60_000;
-/** 已确认当前等级无可学菜的好友，在自身未升级时的周期复查间隔（毫秒）。 */
-const STUDY_EXHAUSTED_RECHECK_MS = 6 * 60 * 60_000;
+/** 已确认当前等级无可学菜的好友，在自身未升级时的周期复查间隔（毫秒）；等待目标菜出现时定期重查。 */
+const STUDY_EXHAUSTED_RECHECK_MS = 30 * 60_000;
 /** 已确认未开放偷师或餐厅未创建的好友复查间隔（毫秒）。 */
 const STUDY_LOCKED_RECHECK_MS = 24 * 60 * 60_000;
 const positive = (n: number) => Number.isSafeInteger(n) && n > 0;
@@ -354,6 +354,7 @@ function planStudyHosts(
     lastHost: string,
     myLevel: number,
     preferMain: boolean,
+    allDishes: boolean,
     studyHosts: Record<string, StudyHostMark>,
     isStudyable: (recipeId: number) => boolean,
     cuisineProgress: CuisineStudyProgress | null,
@@ -440,7 +441,7 @@ function planStudyHosts(
         });
 
         // 1) 若本地档案明确记录了该好友还有当前等级未掌握的具体菜品，优先直奔目标不误杀。
-        if (mark?.status === 'learnable') {
+        if (mark?.status === 'learnable' && mark.studyAllDishes === allDishes) {
             const stillLearnable = (mark.learnableDishes || []).filter((d) =>
                 positive(d.recipeId)
                 && positive(d.level)
@@ -496,7 +497,7 @@ function planStudyHosts(
             return;
         }
 
-        if (mark?.status === 'exhausted') {
+        if (mark?.status === 'exhausted' && mark.studyAllDishes === allDishes) {
             const nextUnlock = Number(mark.nextUnlockLevel || 0);
             const unlockedByMyLevel = myLevel > Number(mark.myLevel || 0)
                 && (!(nextUnlock > 0) || myLevel >= nextUnlock);
@@ -781,6 +782,19 @@ function compareStudyCandidate(a: any, b: any, preferMain = false, aHostType = 0
         || ((a.fee ?? 0) - (b.fee ?? 0));
 }
 
+/** 当前餐厅等级下已解锁的最高主菜等级（不含配餐；主菜等级为 1/3/5...）。 */
+function highestUnlockedMainLevel(myLevel: number): number {
+    if (!positive(myLevel)) return 0;
+    let best = 0;
+    for (const raw of Object.values(catalog.dishes || {})) {
+        const meta: any = raw;
+        const level = Number(meta?.level || 0);
+        if (meta?.type !== 'main') continue;
+        if (positive(level) && level <= myLevel && level > best) best = level;
+    }
+    return best;
+}
+
 /** 当前餐厅等级下自己已解锁且尚未掌握的最高菜谱等级；没有可偷师菜谱时返回 0。 */
 function highestStudyableDishLevel(myLevel: number, isStudyable: (recipeId: number) => boolean): number {
     if (!positive(myLevel)) return 0;
@@ -870,11 +884,27 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
     const perAction = positive(auto.restaurant_coin_limit) ? auto.restaurant_coin_limit : 0;
     const fastStudy = auto.restaurant_auto_study_fast === true;
     const preferMain = fastStudy;
+    const studyAllDishes = auto.restaurant_auto_study_all_dishes === true;
     const myLevel = Number(snapshot.info?.level || 0);
+    const unlockedLevel = highestUnlockedMainLevel(myLevel);
+    const dishMeta = (recipeId: number): any => catalog.dishes?.[String(recipeId)] || null;
+    const dishLevel = (recipeId: number): number => Number(
+        dishMeta(recipeId)?.level || recipeById.get(recipeId)?.level || 0,
+    );
+    // 自动偷师只处理主菜（不包含配餐）；默认只学当前等级新解锁的主菜，全菜品解锁才补齐当前等级以内未学主菜。
+    const scopedStudyable = (recipeId: number): boolean => {
+        if (!isStudyable(recipeId)) return false;
+        if (dishMeta(recipeId)?.type !== 'main') return false;
+        if (!positive(myLevel)) return true;
+        const level = dishLevel(recipeId);
+        if (!positive(level)) return false;
+        return studyAllDishes ? level <= myLevel : (unlockedLevel > 0 && level === unlockedLevel);
+    };
     const now = Date.now();
     const studyHosts: Record<string, StudyHostMark> = guard?.getStudyHosts?.() || {};
-    const cuisineProgress = buildCuisineStudyProgress(myLevel, isStudyable);
-    const targetLevel = highestStudyableDishLevel(myLevel, isStudyable);
+    // 默认只偷当前等级解锁的菜；开启全菜品解锁后才补齐当前等级以内所有未学菜谱。
+    const cuisineProgress = buildCuisineStudyProgress(myLevel, scopedStudyable);
+    const targetLevel = studyAllDishes ? highestStudyableDishLevel(myLevel, scopedStudyable) : unlockedLevel;
     const blockedTargets = new Set<string>((auto.restaurant_friend_blacklist || []).map(validId));
     blockedTargets.add(validId(getUserState()?.gid));
     // 餐厅任务指定的是机器人餐厅；即使它出现在普通好友列表里，也必须使用 host_type=1。
@@ -908,7 +938,24 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
             taskRecipeId: target.recipeId,
         });
     });
-    const plan = planStudyHosts(snapshot, auto, lastHost, myLevel, preferMain, studyHosts, isStudyable, cuisineProgress, now);
+    const hasScopedMissing = Object.keys(catalog.dishes || {}).some((idText) => scopedStudyable(Number(idText)));
+    if (!hasScopedMissing && !taskQueue.length && !taskBusySkipped) {
+        const hasAnyStudyableAtOrBelow = Object.keys(catalog.dishes || {}).some((idText) => {
+            const recipeId = Number(idText);
+            const level = dishLevel(recipeId);
+            return dishMeta(recipeId)?.type === 'main' && positive(level)
+                && (!positive(myLevel) || level <= myLevel) && isStudyable(recipeId);
+        });
+        if (!hasAnyStudyableAtOrBelow) {
+            return skipped(`当前等级（Lv.${myLevel || '?'}）八大菜系可学菜品已全部学完，不再偷师`);
+        }
+        return skipped(
+            studyAllDishes
+                ? `当前等级（Lv.${myLevel || '?'}）暂无可偷师菜品`
+                : `当前等级（Lv.${myLevel || '?'}）${unlockedLevel > 0 ? `${unlockedLevel}级` : '当前等级'}主菜已全部掌握，等待升级或开启全菜品解锁`,
+        );
+    }
+    const plan = planStudyHosts(snapshot, auto, lastHost, myLevel, preferMain, studyAllDishes, studyHosts, scopedStudyable, cuisineProgress, now);
     const totalSkippedBusy = plan.skippedBusy + taskBusySkipped;
     const earliestBusyUntil = [plan.earliestBusyUntil, taskEarliestBusyUntil]
         .filter(t => t > now)
@@ -949,6 +996,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
             saveMark(gid, {
                 ...prev,
                 checkedAt: ts,
+                studyAllDishes,
                 lastCode: code,
                 busyUntil: ts + STUDY_HOST_BUSY_COOLDOWN_MS,
             });
@@ -958,6 +1006,7 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
             status: 'busy',
             checkedAt: ts,
             myLevel,
+            studyAllDishes,
             ...(prev?.cuisineId ? { cuisineId: prev.cuisineId } : {}),
             ...(prev?.hostRestaurantLevel ? { hostRestaurantLevel: prev.hostRestaurantLevel } : {}),
             ...(prev?.maxDishLevel ? { maxDishLevel: prev.maxDishLevel } : {}),
@@ -983,17 +1032,18 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
             if (!positive(c.recipeId) || !positive(c.level) || !positive(c.proficiencyCap)
                 || !(c.totalProficiency >= 0 && c.totalProficiency < c.proficiencyCap)
                 || !positive(c.expectedProficiency) || !positive(c.durationSec)
-                || !isStudyable(c.recipeId)) continue;
+                || !scopedStudyable(c.recipeId)) continue;
             if (myLevel <= 0 || c.level <= myLevel) {
                 const isMain = c.dish?.type === 'main';
                 if (!isMain) hasLearnableSide = true;
                 learnableDishes.push({ recipeId: c.recipeId, level: c.level, isMain });
-            } else if (nextUnlockLevel === 0 || c.level < nextUnlockLevel) {
+            } else if (c.dish?.type === 'main' && (nextUnlockLevel === 0 || c.level < nextUnlockLevel)) {
                 nextUnlockLevel = c.level;
             }
         }
         const ts = Date.now();
         const sharedMeta = {
+            studyAllDishes,
             ...(cuisineId > 0 ? { cuisineId } : {}),
             ...(hostRestaurantLevel > 0 ? { hostRestaurantLevel } : {}),
             ...(prev?.hostFarmLevel ? { hostFarmLevel: prev.hostFarmLevel } : {}),
@@ -1220,9 +1270,13 @@ export async function runStudy(snapshot: any, auto: any, guard: any, onAttempt?:
                     }));
                     markFromCandidates(gid, mapped);
 
-                    const eligible = mapped.filter((c: any) => isStudyable(c.recipeId) && positive(c.level) && c.level <= myLevel &&
-                        positive(c.proficiencyCap) && c.totalProficiency >= 0 && c.totalProficiency < c.proficiencyCap &&
-                        positive(c.expectedProficiency) && positive(c.durationSec) && c.fee !== undefined);
+                    const eligible = mapped.filter((c: any) => {
+                        const isTaskRecipe = !!entry.taskRecipeId && c.recipeId === entry.taskRecipeId;
+                        const acceptableRecipe = isTaskRecipe ? isStudyable(c.recipeId) : scopedStudyable(c.recipeId);
+                        return acceptableRecipe && positive(c.level) && c.level <= myLevel &&
+                            positive(c.proficiencyCap) && c.totalProficiency >= 0 && c.totalProficiency < c.proficiencyCap &&
+                            positive(c.expectedProficiency) && positive(c.durationSec) && c.fee !== undefined;
+                    });
                     const selectable = entry.taskRecipeId
                         ? eligible.filter((c: any) => c.recipeId === entry.taskRecipeId)
                         : eligible;

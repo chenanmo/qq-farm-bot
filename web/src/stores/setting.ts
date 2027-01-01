@@ -139,6 +139,7 @@ export interface AutomationConfig {
   restaurant_auto_buy_takeout_limited_diamond?: boolean
   restaurant_auto_buy_takeout_limited_diamond_count?: number
   restaurant_auto_study?: boolean
+  restaurant_auto_study_all_dishes?: boolean
   restaurant_auto_recall_study?: boolean
   restaurant_auto_research_recipe?: boolean
   restaurant_auto_select_dish?: boolean

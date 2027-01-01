@@ -135,13 +135,13 @@ const GAMEPLAY_ADAPTERS: readonly ActivityGameplayAdapter[] = [
         gameplayKey: 'yishuhuanfu',
         detailTarget: 'yishuhuanfu',
         priority: 90,
-        activityIds: context => [
+        activityIds: context => context.yishuHuanfu ? [
             '2026111707',
             '2026111708',
             '2026111709',
-            context.yishuHuanfu?.groupId,
-            context.yishuHuanfu?.activityId,
-        ],
+            context.yishuHuanfu.groupId,
+            context.yishuHuanfu.activityId,
+        ] : [],
     },
     {
         gameplayKey: 'chuanshu',

@@ -9,7 +9,7 @@ function candidate(id, fee = 15, currency = 1034) {
 
 function fixture(gids = ['12', '13', '14', '15', '16', '17']) {
     const snapshot = {
-        info: { level: 10 },
+        info: { level: 5 },
         friends: gids.map(gid => ({ gid, name: 'test' + gid })),
         recipes: [1901001].map(recipeId => ({ recipeId, status: 0, notMastered: true })),
         studyDispatches: [],

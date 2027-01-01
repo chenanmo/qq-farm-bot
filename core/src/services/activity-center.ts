@@ -385,7 +385,10 @@ async function settleRequest(operation: () => Promise<any>): Promise<SettledEntr
 function buildActivityDirectory(windows: any[], season: any, shop: any, solarTerms: any, constellation: any, qixi: any = null, weather: any = null, qingMei: any = null, charity: any = null, yishuHuanfu: any = null) {
     const gameplayBindings = buildActivityGameplayBindings({ season, shop, solarTerms, constellation, qixi, weather, qingMei, charity, yishuHuanfu });
     const groups: any[] = [];
+    const yishuEnded = isYishuHuanfuEnded(getServerTimeSec());
+    const yishuIds = new Set(['2026111707', '2026111708', '2026111709']);
     for (const window of windows) {
+        if (yishuEnded && yishuIds.has(String(window?.id || '').trim())) continue;
         const id = String(window?.id || '').trim();
         if (!id) continue;
         const shareInstance = shareRewardInstances.find(entry => entry.activityId === id);

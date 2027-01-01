@@ -17,6 +17,8 @@ export interface StudyHostMark {
     nextUnlockLevel?: number;
     maxDishLevel?: number;
     hasLearnableSide?: boolean;
+    /** 记录该档案对应的偷师范围（全菜品解锁 / 仅当前等级），切换开关后旧档案自动失效重查。 */
+    studyAllDishes?: boolean;
     lastCode?: number;
     busyUntil?: number;
 }
