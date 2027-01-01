@@ -6,6 +6,7 @@ const { EventEmitter } = require('node:events');
 const { createRequire } = require('node:module');
 const test = require('node:test');
 const { CONFIG } = require('../dist/config/config');
+const { resolveHeartbeatPolicy } = require('../dist/utils/keepalive-policy');
 const { loadProto, types } = require('../dist/utils/proto');
 
 function harness() {
@@ -34,7 +35,9 @@ function harness() {
         '../services/ace': { startAceRuntime() {}, stopAceRuntime() {}, getAceDiagnostics: () => ({}) },
         '../services/status': { updateStatusFromLogin() {} },
         './crypto-wasm': { bindUser() {}, getEncryptedInitInfo: () => '', getDiagnostics: () => ({}) },
-        './utils': { toLong: Number, toNum: Number, log() {}, logWarn() {}, syncServerTime() {} },
+        './utils': { toLong: Number, toNum: Number, log() {}, logWarn() {}, syncServerTime() {},
+            getServerTimeSec: () => Math.floor(wall / 1000),
+            formatDateKeyInTimeZone: realRequire('./utils').formatDateKeyInTimeZone },
     };
     const sandbox = {
         require: name => overrides[name] || realRequire(name), module: { exports: {} }, exports: {},
@@ -102,7 +105,7 @@ test('wall-clock jumps cannot disconnect a recently active connection or conceal
     const heartbeat = h.tasks.get('heartbeat_interval');
     h.advance(20000);
     h.jumpWall(86400000);
-    await heartbeat(); await heartbeat(); await heartbeat();
+    for (let i = 0; i < resolveHeartbeatPolicy().maxMisses; i++) await heartbeat();
     assert.equal(disconnects.length, 0);
     assert.equal(h.api.snapshot().lastInboundAgeMs, 20000);
     assert.equal(h.api.snapshot().onlineAgeMs, 20000);

@@ -100,6 +100,16 @@ const GROUPS: SwitchGroup[] = [
     ],
   },
   {
+    id: 'restaurant-facility',
+    title: '基础设施升级',
+    subtitle: '餐厅等级与美食金币足够时，自动将桌椅与灶台从 1 级升至 5 级，加快用餐与做菜；不改动装修布局、不买摆件/地毯/皮肤，仅用美食金币、不花钻石',
+    icon: 'i-carbon-paint-brush',
+    tone: 'amber',
+    items: [
+      ['restaurant_auto_upgrade_facilities', '自动升级桌椅与灶台等级（等级与美食金币足够时自动将桌椅/灶台从 1 级升至 5 级，加快用餐与做菜；不改动装修布局、不买摆件/地毯/皮肤，仅用美食金币）'],
+    ],
+  },
+  {
     id: 'restaurant-study',
     title: '偷师学习',
     subtitle: '默认每 60 分钟最多尝试一次派遣，仅偷师不低于自己餐厅等级好友且对应当前等级新解锁的未掌握主菜（不含配餐）；开启全菜品解锁后补齐当前等级以内所有未学主菜，八大菜系学完停止。学费和访问名单在「巡查与清洁」中设置。',
@@ -147,7 +157,7 @@ const numeric = {
   restaurant_daily_coin_limit: ['每日美食金币上限（旧）', 0, 1000000000],
   restaurant_max_actions: ['每轮最多操作次数', 1, 30],
   restaurant_max_seconds: ['每轮时长上限（秒）', 5, 90],
-  restaurant_restock_threshold: ['触发补货库存（%）', 0, 99],
+  restaurant_restock_threshold: ['触发补货库存（%）', 0, 100],
   restaurant_restock_target: ['目标库存（%）', 1, 100],
   restaurant_coin_limit: ['美食金币单次上限', 0, 1000000000],
   restaurant_coin_daily: ['美食金币每日预算', 0, 1000000000],

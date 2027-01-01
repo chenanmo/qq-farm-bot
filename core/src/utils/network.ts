@@ -1,4 +1,5 @@
 export {};
+import type { RequestDroppedError as RequestDroppedErrorType } from './request-drop';
 const { Buffer } = require('node:buffer');
 const { performance } = require('node:perf_hooks');
 const { EventEmitter } = require('node:events');
@@ -14,7 +15,8 @@ const { types } = require('./proto');
 const { toLong, toNum, syncServerTime, getServerTimeSec, formatDateKeyInTimeZone, log, logWarn, sleep } = require('./utils');
 const cryptoWasm = require('./crypto-wasm');
 const { GatewayTokenProvider } = require('./gateway-token');
-const { MAX_HEARTBEAT_MISSES, shouldTerminateForHeartbeat } = require('./keepalive-policy');
+const { resolveHeartbeatPolicy, shouldTerminateForHeartbeat } = require('./keepalive-policy');
+const { RequestDroppedError, isRequestDropped, requestContentKey } = require('./request-drop');
 const { countBlockingQueuedRequests, shouldLogRequestPressure } = require('./request-pressure');
 const {
     LOW_PRIORITY_IDLE_POLL_MS,
@@ -42,7 +44,7 @@ let hosted: import('../session/hosted-network').HostedNetwork | undefined;
 type ConnectionPhase = 'connecting' | 'login' | 'online';
 type RequestPriority = 'low' | 'normal' | 'high';
 /** 请求班次，见 utils/request-priority.ts。 */
-type RequestClass = 'critical' | 'foreground' | 'farm' | 'friend' | 'background';
+type RequestClass = 'critical' | 'foreground' | 'farm' | 'ranch' | 'friend' | 'background';
 type CriticalLane = 'heartbeat' | 'ace';
 
 interface ConnectionContext {
@@ -71,6 +73,14 @@ interface SendMsgOptions {
     requestClass?: RequestClass;
     criticalLane?: CriticalLane;
     expectReply?: boolean;
+    /** false 时跳过内容去重（默认非 critical 且非场景切换请求开启内容去重） */
+    dedup?: boolean;
+    /** 写入意图标识：参与 key，区分两次合法的相同写操作 */
+    intentId?: string;
+    /** 展示语义的可替换分组：同组人为请求按推荐模式 last-wins */
+    replaceGroup?: string;
+    /** 显式要求人为请求全局 last-wins（也可用 FARM_REQUEST_STRICT_MANUAL_LAST_WINS=1） */
+    manualLastWins?: boolean;
 }
 
 interface PendingRequest {
@@ -102,6 +112,11 @@ interface QueuedRequest {
     criticalLane?: CriticalLane;
     enqueuedAt: number;
     expectReply: boolean;
+    timeoutMs?: number;
+    cacheKey?: string;
+    cacheEntry?: RequestCacheEntry;
+    sceneBarrier?: boolean;
+    barrierWatchdogKey?: string;
 }
 
 class GatewayError extends Error {
@@ -134,7 +149,175 @@ class GatewayBusyError extends Error {
     }
 }
 
+const REQUEST_CLASS_RANK: Record<RequestClass, number> = {
+    critical: 0,
+    foreground: 1,
+    farm: 2,
+    ranch: 3,
+    friend: 4,
+    background: 5,
+};
+
+interface RequestCacheEntry {
+    key: string;
+    state: 'queued' | 'inflight' | 'superseding' | 'dropping';
+    requestClass: RequestClass;
+    rank: number;
+    replaceGroup?: string;
+    request?: QueuedRequest;
+    enqueuedAt: number;
+}
+
+/** 当前活跃的未完成请求 key -> 条目（每个进程/worker 作用域一份） */
+const requestCacheByKey = new Map<string, RequestCacheEntry>();
+/** 已从队列移除但 Promise 尚未 settle 的旧条目（tombstone），防止 key 释放早于 Promise settle */
+const tombstonesByKey = new Map<string, Set<RequestCacheEntry>>();
+/** 当前场景切换屏障的拥有者；其存在时只允许 critical 与它本身调度 */
+let activeSceneBarrierOwner: QueuedRequest | null = null;
+
+function isSceneBarrierCall(serviceName: string, methodName: string): boolean {
+    if (serviceName === 'gamepb.globalscenepb.GlobalSceneService' && methodName === 'PlayerSceneLogin') return true;
+    if (serviceName === 'gamepb.visitpb.VisitService') {
+        return ['Enter', 'Leave', 'EnterScene', 'LeaveScene', 'EnterHomestead', 'LeaveHomestead'].includes(methodName);
+    }
+    return false;
+}
+
+function strictManualLastWinsEnabled(): boolean {
+    return process.env.FARM_REQUEST_STRICT_MANUAL_LAST_WINS === '1';
+}
+
+function addTombstone(entry: RequestCacheEntry): void {
+    let set = tombstonesByKey.get(entry.key);
+    if (!set) {
+        set = new Set();
+        tombstonesByKey.set(entry.key, set);
+    }
+    set.add(entry);
+}
+
+function releaseCacheEntry(entry: RequestCacheEntry): void {
+    if (requestCacheByKey.get(entry.key) === entry) requestCacheByKey.delete(entry.key);
+    const tombstones = tombstonesByKey.get(entry.key);
+    if (tombstones) {
+        tombstones.delete(entry);
+        if (tombstones.size === 0) tombstonesByKey.delete(entry.key);
+    }
+}
+
+function dropQueuedCacheEntry(entry: RequestCacheEntry, reason: 'duplicate' | 'superseded'): void {
+    const request = entry.request;
+    if (requestCacheByKey.get(entry.key) === entry) requestCacheByKey.delete(entry.key);
+    if (!request || request.settled) return;
+    const index = requestQueue.indexOf(request);
+    if (index >= 0) requestQueue.splice(index, 1);
+    entry.state = reason === 'superseded' ? 'superseding' : 'dropping';
+    addTombstone(entry);
+    settleQueuedRequest(request, new RequestDroppedError(reason, entry.key, `${request.serviceName}.${request.methodName}`));
+}
+
+function prepareCacheEntry(
+    key: string,
+    requestClass: RequestClass,
+    rank: number,
+    options: SendMsgOptions,
+    serviceName: string,
+    methodName: string,
+): { error?: RequestDroppedErrorType; entry?: RequestCacheEntry } {
+    const detail = `${serviceName}.${methodName}`;
+    const existing = requestCacheByKey.get(key);
+    if (existing) {
+        const existingQueued = existing.state === 'queued' && !!existing.request;
+        const sameForeground = requestClass === 'foreground' && existing.requestClass === 'foreground' && existingQueued;
+        const higherPriority = rank < existing.rank && existingQueued;
+        const sameReplaceGroup = requestClass === 'foreground' && existing.requestClass === 'foreground'
+            && existingQueued && !!options.replaceGroup && existing.replaceGroup === options.replaceGroup;
+        if (sameForeground || higherPriority || sameReplaceGroup) {
+            dropQueuedCacheEntry(existing, 'superseded');
+        } else {
+            return { error: new RequestDroppedError('duplicate', key, detail) };
+        }
+    } else if (tombstonesByKey.has(key)) {
+        return { error: new RequestDroppedError('duplicate', key, detail) };
+    }
+
+    if (requestClass === 'foreground') {
+        const strict = options.manualLastWins === true || strictManualLastWinsEnabled();
+        const group = options.replaceGroup;
+        if (strict || group) {
+            for (const queued of [...requestQueue]) {
+                if (queued.requestClass !== 'foreground' || queued.sceneBarrier) continue;
+                const entry = queued.cacheEntry;
+                if (!entry) continue;
+                if (strict || (group && entry.replaceGroup === group)) {
+                    dropQueuedCacheEntry(entry, 'superseded');
+                }
+            }
+        }
+    }
+    return {
+        entry: {
+            key,
+            state: 'queued',
+            requestClass,
+            rank,
+            ...(options.replaceGroup ? { replaceGroup: options.replaceGroup } : {}),
+            enqueuedAt: performance.now(),
+        },
+    };
+}
+
+function startSceneBarrierWatchdog(request: QueuedRequest): void {
+    const watchdogKey = `${request.timeoutKey}_scene_barrier`;
+    if (request.barrierWatchdogKey) networkScheduler.clear(request.barrierWatchdogKey);
+    request.barrierWatchdogKey = watchdogKey;
+    const watchdogMs = Math.max((Number(request.timeoutMs) || 20000) + 5000, 5000);
+    networkScheduler.setTimeoutTask(watchdogKey, watchdogMs, () => {
+        if (activeSceneBarrierOwner !== request) return;
+        activeSceneBarrierOwner = null;
+        logWarn('系统', `场景切换屏障看门狗超时，强制释放: ${request.methodName}`, {
+            module: 'network', event: 'scene_barrier_timeout', result: 'forced_release', method: request.methodName,
+        });
+        promoteNextSceneBarrier();
+        drainRequestQueue();
+    });
+}
+
+function activateSceneBarrier(request: QueuedRequest): void {
+    request.sceneBarrier = true;
+    if (activeSceneBarrierOwner && activeSceneBarrierOwner !== request) return;
+    activeSceneBarrierOwner = request;
+    startSceneBarrierWatchdog(request);
+}
+
+function promoteNextSceneBarrier(): void {
+    if (activeSceneBarrierOwner) return;
+    const next = requestQueue.find(req => req.sceneBarrier === true && !req.settled);
+    if (!next) return;
+    activeSceneBarrierOwner = next;
+    startSceneBarrierWatchdog(next);
+}
+
+function finishSceneBarrier(request: QueuedRequest): void {
+    if (!request.sceneBarrier) return;
+    if (request.barrierWatchdogKey) {
+        networkScheduler.clear(request.barrierWatchdogKey);
+        delete request.barrierWatchdogKey;
+    }
+    if (activeSceneBarrierOwner !== request) return;
+    activeSceneBarrierOwner = null;
+    promoteNextSceneBarrier();
+}
+
+function resetRequestDropStateForTest(): void {
+    requestCacheByKey.clear();
+    tombstonesByKey.clear();
+    if (activeSceneBarrierOwner?.barrierWatchdogKey) networkScheduler.clear(activeSceneBarrierOwner.barrierWatchdogKey);
+    activeSceneBarrierOwner = null;
+}
+
 let ws: WebSocket | null = null;
+
 let currentConnection: ConnectionContext | null = null;
 let nextConnectionId = 1;
 let clientSeq: number = 1;
@@ -189,12 +372,14 @@ const gatewayTokens = new GatewayTokenProvider();
 let lastHeartbeatMono = performance.now();
 let lastInboundMono = performance.now();
 let heartbeatMissCount = 0;
+let heartbeatSilentMissCount = 0;
 
 function settleQueuedRequest(request: QueuedRequest, error?: Error, value?: { body: Buffer; meta: any }): void {
     if (request.settled) return;
     request.settled = true;
     networkScheduler.clear(request.timeoutKey);
     networkScheduler.clear(request.queueWaitKey);
+    finishSceneBarrier(request);
     if (error) request.reject(error);
     else request.resolve(value!);
 }
@@ -280,12 +465,20 @@ function takeDispatchableRequest(): { request?: QueuedRequest; waitMs?: number }
         if (requestQueue[index].settled) requestQueue.splice(index, 1);
     }
     if (requestQueue.length === 0) return {};
-    const index = selectDispatchIndex(requestQueue, Array.from(pendingCallbacks.values()), performance.now());
+    let pool = requestQueue;
+    if (activeSceneBarrierOwner) {
+        const owner = activeSceneBarrierOwner;
+        pool = requestQueue.filter(req => req === owner || req.requestClass === 'critical' || !!req.criticalLane);
+        if (pool.length === 0) return {};
+    }
+    const index = selectDispatchIndex(pool, Array.from(pendingCallbacks.values()), performance.now());
     if (index < 0) return {};
-    const candidate = requestQueue[index];
+    const candidate = pool[index];
     const waitMs = businessPacingWaitMs(candidate.requestClass, lastBusinessSentMono, performance.now());
     if (waitMs > 0) return { waitMs };
-    return { request: requestQueue.splice(index, 1)[0] };
+    const queueIndex = requestQueue.indexOf(candidate);
+    if (queueIndex < 0) return {};
+    return { request: requestQueue.splice(queueIndex, 1)[0] };
 }
 
 function drainRequestQueue(): void {
@@ -301,9 +494,8 @@ function drainRequestQueue(): void {
             continue;
         }
 
-        const seq = clientSeq;
-        request.seq = seq;
         if (isBusinessPacedClass(request.requestClass)) lastBusinessSentMono = performance.now();
+        if (request.cacheEntry && request.cacheEntry.state === 'queued') request.cacheEntry.state = 'inflight';
         const pending: PendingRequest | undefined = request.expectReply ? {
             serviceName: request.serviceName,
             methodName: request.methodName,
@@ -325,11 +517,11 @@ function drainRequestQueue(): void {
                 }
                 return;
             }
-            pendingCallbacks.delete(seq);
+            if (request.seq !== null) pendingCallbacks.delete(request.seq);
             settleQueuedRequest(request, new Error(`发送失败: ${request.methodName}`));
             drainRequestQueue();
         }).catch((error: any) => {
-            pendingCallbacks.delete(seq);
+            if (request.seq !== null) pendingCallbacks.delete(request.seq);
             settleQueuedRequest(request, error instanceof Error ? error : new Error(String(error)));
             drainRequestQueue();
         });
@@ -414,9 +606,18 @@ function getDailyShareInfo(id: number): any {
     return state?.dateKey === dateKey ? { ...state } : { shareCount: '0', claimed: false, dateKey };
 }
 
-async function loginGameScene(globalSceneId: number): Promise<any> {
+const MIN_SCENE_LOGIN_GAP_MS = 2000;
+let lastSceneLoginAt = 0;
+async function loginGameScene(globalSceneId: number, options: { requestClass?: RequestClass; timeoutMs?: number } = {}): Promise<any> {
+    // 场景切换加最小间隔，避免餐厅/牧场在极短时间内反复切入切出被网关判定异常而静默断流。
+    const waitMs = lastSceneLoginAt + MIN_SCENE_LOGIN_GAP_MS - Date.now();
+    if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+    lastSceneLoginAt = Date.now();
     const body = types.PlayerSceneLoginRequest.encode({ global_scene_id: globalSceneId }).finish();
-    const response = await sendMsgAsync('gamepb.globalscenepb.GlobalSceneService', 'PlayerSceneLogin', body);
+    const sendOptions: SendMsgOptions = {};
+    if (options.requestClass) sendOptions.requestClass = options.requestClass;
+    if (options.timeoutMs) sendOptions.timeoutMs = options.timeoutMs;
+    const response = await sendMsgAsync('gamepb.globalscenepb.GlobalSceneService', 'PlayerSceneLogin', body, sendOptions);
     const scene = types.PlayerSceneLoginReply.decode(response.body);
     const data = globalSceneId === 2 ? scene.big_farm_scene_ext_data
         : globalSceneId === 3 ? scene.restaurant_scene_ext_data : scene.farm_scene_ext_data;
@@ -453,56 +654,61 @@ async function fetchUserSettings(): Promise<void> {
 }
 
 // ============ 消息编解码 ============
-async function encodeMsg(serviceName: string, methodName: string, bodyBytes: Buffer, clientSeqValue: number): Promise<Buffer> {
-    let finalBody = bodyBytes || Buffer.alloc(0);
-    if (finalBody.length > 0) {
-        finalBody = await cryptoWasm.encryptBuffer(finalBody);
-    }
-    const msg = types.GateMessage.create({
-        meta: {
-            service_name: serviceName,
-            method_name: methodName,
-            message_type: 1,
-            client_seq: toLong(clientSeqValue),
-            server_seq: toLong(serverSeq),
-        },
-        body: finalBody,
-        token: gatewayTokens.next(),
-    });
-    return types.GateMessage.encode(msg).finish();
-}
-
 function isCurrentConnection(context: ConnectionContext): boolean {
     return currentConnection === context && ws === context.socket && !context.finalized;
 }
 
-async function sendMsg(context: ConnectionContext, serviceName: string, methodName: string, bodyBytes: Buffer, pending?: PendingRequest, hooks?: Pick<SendMsgOptions, 'prepareSend' | 'beforeSend' | 'onSent'> & { settled?: boolean }): Promise<boolean> {
+async function sendMsg(context: ConnectionContext, serviceName: string, methodName: string, bodyBytes: Buffer, pending?: PendingRequest, hooks?: Pick<SendMsgOptions, 'prepareSend' | 'beforeSend' | 'onSent'> & { settled?: boolean; seq?: number | null }): Promise<boolean> {
     if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
         log('系统', '[WS] 连接未打开');
         return false;
     }
-    const seq = clientSeq;
-    clientSeq += 1;
-    // 加密前登记在途请求，确保排队器能准确计算并发槽位。
-    if (pending) pendingCallbacks.set(seq, pending);
-    const write = async () => {
-        const encoded = await encodeMsg(serviceName, methodName, bodyBytes, seq);
-        if (hooks?.settled || (pending && pendingCallbacks.get(seq) !== pending)) return false;
+    // 所有出站帧共用一条写入链：加密、分配 client_seq、socket.send 必须按同一顺序完成。
+    // 否则并发请求（或空包请求）会抢在慢加密请求前发出，产生乱序/跳号，导致网关静默丢弃整条连接。
+    const write = async (): Promise<boolean> => {
+        if (hooks?.settled) return false;
+        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+            log('系统', '[WS] 连接未打开');
+            if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+            return false;
+        }
         if (hooks?.prepareSend) {
             await hooks.prepareSend();
-            if (hooks?.settled || (pending && pendingCallbacks.get(seq) !== pending)) return false;
-        }
-        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
-            if (pending) {
-                pendingCallbacks.delete(seq);
-                pending.callback(new Error(`连接未打开: ${methodName}`));
+            if (hooks.settled) return false;
+            if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+                if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+                return false;
             }
-            return false;
         }
         const blocked = hooks?.beforeSend?.();
         if (blocked) throw blocked;
+        let finalBody = bodyBytes || Buffer.alloc(0);
+        if (finalBody.length > 0) finalBody = await cryptoWasm.encryptBuffer(finalBody);
+        // 加密期间若请求已超时/被取消，直接放弃，不占用也不跳过 client_seq。
+        if (hooks?.settled) return false;
+        if (!isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+            if (pending) pending.callback(new Error(`连接未打开: ${methodName}`));
+            return false;
+        }
+        const seq = clientSeq;
+        const msg = types.GateMessage.create({
+            meta: {
+                service_name: serviceName,
+                method_name: methodName,
+                message_type: 1,
+                client_seq: toLong(seq),
+                server_seq: toLong(serverSeq),
+            },
+            body: finalBody,
+            token: gatewayTokens.next(),
+        });
+        const encoded = types.GateMessage.encode(msg).finish();
+        if (pending) pendingCallbacks.set(seq, pending);
+        if (hooks) hooks.seq = seq;
         try {
             context.socket.send(encoded);
+            // 只有真正写入 socket 才推进序号，取消/被守卫拦截/失败的请求不会留下跳号。
+            clientSeq = seq + 1;
             recordSentTrace(seq, methodName);
             hooks?.onSent?.();
         } catch (err: any) {
@@ -514,9 +720,7 @@ async function sendMsg(context: ConnectionContext, serviceName: string, methodNa
         }
         return true;
     };
-    // 宿主内的业务发送可能等待后端确认，按已经分配的序号写入同一条连接。
-    if (process.env.FARM_GATEWAY_WORKER !== '1') return write();
-    const result = (context.writeTail || Promise.resolve()).then(write);
+    const result = (context.writeTail || Promise.resolve()).then(write, write);
     context.writeTail = result.then(() => {}, () => {});
     return result;
 }
@@ -537,84 +741,121 @@ function sendMsgAsync(serviceName: string, methodName: string, bodyBytes: Buffer
         { priority: options.priority, requestClass: options.requestClass, criticalLane },
         getAmbientRequestClass(),
     );
+    const sceneBarrier = isSceneBarrierCall(serviceName, methodName);
+    const cacheEligible = requestClass !== 'critical' && !sceneBarrier && options.dedup !== false;
+    const rank = REQUEST_CLASS_RANK[requestClass] ?? 1;
+    const cacheScope = String(userState.openId || userState.gid || 'unknown');
+    const cacheKey = cacheEligible
+        ? requestContentKey(cacheScope, serviceName, methodName, bodyBytes, options.intentId)
+        : '';
+
     if (hosted) {
-        return hosted.request(serviceName, methodName, bodyBytes, { timeoutMs, requestClass, criticalLane, expectReply, expectedErrorCodes: [...expectedErrorCodes] }, options)
-            .then(result => {
+        let cacheEntry: RequestCacheEntry | undefined;
+        if (cacheEligible) {
+            const prepared = prepareCacheEntry(cacheKey, requestClass, rank, options, serviceName, methodName);
+            if (prepared.error) return Promise.reject(prepared.error);
+            cacheEntry = prepared.entry!;
+            cacheEntry.state = 'inflight';
+            requestCacheByKey.set(cacheKey, cacheEntry);
+        }
+        const result = hosted.request(serviceName, methodName, bodyBytes, { timeoutMs, requestClass, criticalLane, expectReply, expectedErrorCodes: [...expectedErrorCodes] }, options)
+            .then(value => {
                 invalidateForecastForReply(serviceName, methodName);
-                return result;
+                return value;
             }, error => {
                 if (error.name === 'GatewayError') Object.setPrototypeOf(error, GatewayError.prototype);
                 if (error.name === 'GatewayBusyError') Object.setPrototypeOf(error, GatewayBusyError.prototype);
                 throw error;
             });
+        return cacheEntry ? result.finally(() => releaseCacheEntry(cacheEntry!)) : result;
     }
-    return new Promise((resolve, reject) => {
-        const context = currentConnection;
-        if (!context || !isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
-            reject(new Error(`连接未打开: ${methodName}`));
-            return;
-        }
-        if (context.phase !== 'online') {
-            reject(new Error(`账号尚未登录: ${methodName}`));
-            return;
-        }
 
-        // 每个班次有独立的排队配额：后台任务把自己的配额排满，也不会占掉前台/心跳的名额。
-        if (isClassQueueFull(requestQueue, requestClass)) {
-            reject(new Error(
-                `请求等待队列已满: ${methodName} (class=${requestClass}, limit=${maxQueuedForClass(requestClass)}, `
-                + `queued=${requestQueue.length}, pending=${pendingCallbacks.size})`,
-            ));
-            return;
-        }
+    const context = currentConnection;
+    if (!context || !isCurrentConnection(context) || context.socket.readyState !== WebSocket.OPEN) {
+        return Promise.reject(new Error(`连接未打开: ${methodName}`));
+    }
+    if (context.phase !== 'online') {
+        return Promise.reject(new Error(`账号尚未登录: ${methodName}`));
+    }
 
-        const requestId = nextRequestId++;
-        const request: QueuedRequest = {
-            context,
-            serviceName,
-            methodName,
-            bodyBytes,
-            expectedErrorCodes,
-            resolve,
-            reject,
-            timeoutKey: `request_timeout_${requestId}`,
-            queueWaitKey: `request_queue_wait_${requestId}`,
-            seq: null,
-            settled: false,
-            requestClass,
-            criticalLane,
-            enqueuedAt: performance.now(),
-            expectReply,
-            prepareSend: options.prepareSend,
-            beforeSend: options.beforeSend,
-            onSent: options.onSent,
-        };
-        requestQueue.push(request);
-        networkScheduler.setTimeoutTask(request.timeoutKey, timeoutMs, () => {
-            if (request.seq !== null) pendingCallbacks.delete(request.seq);
+    let cacheEntry: RequestCacheEntry | undefined;
+    if (cacheEligible) {
+        const prepared = prepareCacheEntry(cacheKey, requestClass, rank, options, serviceName, methodName);
+        if (prepared.error) return Promise.reject(prepared.error);
+        cacheEntry = prepared.entry!;
+    }
+
+    // 每个班次有独立的排队配额：后台任务把自己的配额排满，也不会占掉前台/心跳的名额。
+    if (isClassQueueFull(requestQueue, requestClass)) {
+        return Promise.reject(new Error(
+            `请求等待队列已满: ${methodName} (class=${requestClass}, limit=${maxQueuedForClass(requestClass)}, `
+            + `queued=${requestQueue.length}, pending=${pendingCallbacks.size})`,
+        ));
+    }
+
+    let resolveRequest!: (value: { body: Buffer; meta: any }) => void;
+    let rejectRequest!: (reason: Error) => void;
+    const promise = new Promise<{ body: Buffer; meta: any }>((resolve, reject) => {
+        resolveRequest = resolve;
+        rejectRequest = reject;
+    });
+    const requestId = nextRequestId++;
+    const request: QueuedRequest = {
+        context,
+        serviceName,
+        methodName,
+        bodyBytes,
+        expectedErrorCodes,
+        resolve: resolveRequest,
+        reject: rejectRequest,
+        timeoutKey: `request_timeout_${requestId}`,
+        queueWaitKey: `request_queue_wait_${requestId}`,
+        seq: null,
+        settled: false,
+        requestClass,
+        criticalLane,
+        enqueuedAt: performance.now(),
+        expectReply,
+        timeoutMs,
+        ...(cacheKey ? { cacheKey } : {}),
+        ...(cacheEntry ? { cacheEntry } : {}),
+        ...(sceneBarrier ? { sceneBarrier: true } : {}),
+        prepareSend: options.prepareSend,
+        beforeSend: options.beforeSend,
+        onSent: options.onSent,
+    };
+    if (cacheEntry) {
+        cacheEntry.request = request;
+        requestCacheByKey.set(cacheKey, cacheEntry);
+    }
+    if (requestClass === 'foreground' && !sceneBarrier) requestQueue.unshift(request);
+    else requestQueue.push(request);
+    networkScheduler.setTimeoutTask(request.timeoutKey, timeoutMs, () => {
+        if (request.seq !== null) pendingCallbacks.delete(request.seq);
+        const index = requestQueue.indexOf(request);
+        if (index >= 0) requestQueue.splice(index, 1);
+        const stage = request.seq === null ? 'queued' : 'pending';
+        settleQueuedRequest(request, new Error(`请求超时: ${methodName} (stage=${stage}, pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()})`));
+        drainRequestQueue();
+    });
+    if (requestClass === 'background') {
+        // background 是「后台补数据」：拿不到空闲槽位就早点让路，而不是一路熬到请求超时——
+        // 熬着既拖长队列，也会给调用方刷一堆看着像故障的超时日志。
+        const queueWaitMs = Math.min(timeoutMs, LOW_PRIORITY_QUEUE_WAIT_MS);
+        networkScheduler.setTimeoutTask(request.queueWaitKey, queueWaitMs, () => {
+            if (request.settled || request.seq !== null) return;
             const index = requestQueue.indexOf(request);
             if (index >= 0) requestQueue.splice(index, 1);
-            const stage = request.seq === null ? 'queued' : 'pending';
-            settleQueuedRequest(request, new Error(`请求超时: ${methodName} (stage=${stage}, pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()})`));
-            drainRequestQueue();
+            settleQueuedRequest(request, new GatewayBusyError(
+                `网关繁忙，后台请求已让路: ${methodName} (waited=${queueWaitMs}ms, `
+                + `pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()})`,
+            ));
         });
-        if (requestClass === 'background') {
-            // background 是「后台补数据」：拿不到空闲槽位就早点让路，而不是一路熬到请求超时——
-            // 熬着既拖长队列，也会给调用方刷一堆看着像故障的超时日志。
-            const queueWaitMs = Math.min(timeoutMs, LOW_PRIORITY_QUEUE_WAIT_MS);
-            networkScheduler.setTimeoutTask(request.queueWaitKey, queueWaitMs, () => {
-                if (request.settled || request.seq !== null) return;
-                const index = requestQueue.indexOf(request);
-                if (index >= 0) requestQueue.splice(index, 1);
-                settleQueuedRequest(request, new GatewayBusyError(
-                    `网关繁忙，后台请求已让路: ${methodName} (waited=${queueWaitMs}ms, `
-                    + `pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()})`,
-                ));
-            });
-        }
-        drainRequestQueue();
-        logRequestPressure();
-    });
+    }
+    if (sceneBarrier) activateSceneBarrier(request);
+    drainRequestQueue();
+    logRequestPressure();
+    return cacheEntry ? promise.finally(() => releaseCacheEntry(cacheEntry!)) : promise;
 }
 
 async function sendMsgNoReply(serviceName: string, methodName: string, bodyBytes: Buffer): Promise<void> {
@@ -629,6 +870,7 @@ function handleMessage(data: Buffer): void {
         const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
         const msg = types.GateMessage.decode(buf);
         lastInboundMono = performance.now();
+        heartbeatSilentMissCount = 0;
         const meta = msg.meta;
         if (!meta) return;
 
@@ -1143,6 +1385,7 @@ function startHeartbeat(context: ConnectionContext): void {
     lastHeartbeatMono = performance.now();
     lastInboundMono = performance.now();
     heartbeatMissCount = 0;
+    heartbeatSilentMissCount = 0;
 
     networkScheduler.setIntervalTask('heartbeat_interval', CONFIG.heartbeatInterval, async () => {
         if (!isCurrentConnection(context) || context.phase !== 'online' || !userState.gid) return;
@@ -1161,14 +1404,16 @@ function startHeartbeat(context: ConnectionContext): void {
             networkEvents.emit('sessionTelemetry');
             const recoveredMisses = heartbeatMissCount;
             const heartbeatOutageMs = Math.max(0, performance.now() - lastHeartbeatMono);
+            const { maxMisses } = resolveHeartbeatPolicy();
             if (recoveredMisses > 0) {
-                logWarn('心跳', `心跳恢复: 连续 ${recoveredMisses}/${MAX_HEARTBEAT_MISSES} 次未响应后重新收到回包，`
+                logWarn('心跳', `心跳恢复: 连续 ${recoveredMisses}/${maxMisses} 次未响应后重新收到回包，`
                     + `静默 ${Math.round(heartbeatOutageMs / 1000)}s`, {
                     gid: userState.gid, event: 'heartbeat_recovered', misses: recoveredMisses,
                 });
             }
             lastHeartbeatMono = performance.now();
             heartbeatMissCount = 0;
+            heartbeatSilentMissCount = 0;
             try {
                 const reply = types.HeartbeatReply.decode(replyBody);
                 if (reply.server_time) syncServerTime(toNum(reply.server_time));
@@ -1177,23 +1422,28 @@ function startHeartbeat(context: ConnectionContext): void {
             if (!isCurrentConnection(context)) return;
             heartbeat.failures += 1;
             heartbeatMissCount += 1;
+            heartbeatSilentMissCount += 1;
             const now = performance.now();
             const inboundSilenceMs = Math.max(0, now - lastInboundMono);
             const heartbeatSilenceMs = Math.max(0, now - lastHeartbeatMono);
+            const { maxMisses } = resolveHeartbeatPolicy();
+            const silentMissText = heartbeatSilentMissCount !== heartbeatMissCount
+                ? `, 静默失拍 ${heartbeatSilentMissCount}/${maxMisses}`
+                : '';
             logWarn(
                 '心跳',
-                `心跳未响应 (miss=${heartbeatMissCount}/${MAX_HEARTBEAT_MISSES}, `
+                `心跳未响应 (miss=${heartbeatMissCount}/${maxMisses}${silentMissText}, `
                 + `heartbeat=${Math.round(heartbeatSilenceMs / 1000)}s, inbound=${Math.round(inboundSilenceMs / 1000)}s, `
                 + `pending=${pendingCallbacks.size}, queued=${requestQueue.length}, active=${describePendingRequests()}, `
                 + `最近出站[${formatRecentSentRequests(10)}])`,
                 { gid: userState.gid },
             );
-            if (!shouldTerminateForHeartbeat(heartbeatMissCount, inboundSilenceMs)) return;
+            if (!shouldTerminateForHeartbeat(heartbeatSilentMissCount, inboundSilenceMs)) return;
 
             log('心跳', '连续心跳超时且连接无入站数据，账号将停止运行...');
             finalizeConnection(context, {
                 source: 'heartbeat_timeout',
-                reason: `${Math.round(inboundSilenceMs / 1000)}s 无入站数据，连续 ${heartbeatMissCount} 次心跳失败`,
+                reason: `${Math.round(inboundSilenceMs / 1000)}s 无入站数据，连续 ${heartbeatSilentMissCount} 次心跳失败`,
             });
             try { (context.socket as any).terminate(); } catch {}
         }
@@ -1231,6 +1481,7 @@ function getConnectionDiagnostics(context: ConnectionContext | null) {
         lastInboundAgeMs: Math.max(0, performance.now() - lastInboundMono),
         lastHeartbeatAgeMs: Math.max(0, performance.now() - lastHeartbeatMono),
         heartbeatMissCount,
+        heartbeatSilentMissCount,
         pendingRequests: describePendingRequests(),
         queuedRequests: describeQueuedRequests(),
         ace: context?.phase === 'online' ? getAceDiagnostics() : null,
@@ -1287,6 +1538,7 @@ function connect(code: string | null, onLoginSuccess?: () => void): void {
     lastInboundMono = performance.now();
     lastHeartbeatMono = performance.now();
     heartbeatMissCount = 0;
+    heartbeatSilentMissCount = 0;
     const clientVersion = getClientVersion();
     const url = new URL(CONFIG.serverUrl);
     url.search = new URLSearchParams({
@@ -1416,6 +1668,7 @@ module.exports = {
     sendMsgAsync, sendMsgNoReply,
     getGatewayLoad, isGatewayIdleForBackground, waitForGatewayIdle,
     GatewayError, GatewayBusyError,
+    RequestDroppedError, isRequestDropped, requestContentKey, resetRequestDropStateForTest,
     getUserState, loginGameScene, invalidateGameScene, applyShareInfos, getDailyShareInfo,
     getWsErrorState,
     networkEvents,

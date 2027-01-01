@@ -280,31 +280,20 @@ test('paid goods are rechecked for currency, price and reward before buying', as
     assert.deepEqual(h.purchases(), []);
 });
 
-test('a burst during the notification cooldown schedules one trailing check with current permissions', async t => {
+test('任务与活动通知不再单独切入餐厅场景领取，由定时巡查统一处理', async t => {
     t.mock.timers.enable({ apis: ['Date'], now: 1000000 });
     const h = harness({ restaurant_auto_activity_claim: true, restaurant_interval_minutes: 30 });
     const scheduler = { clear() {}, has: () => false, setTimeoutTask() {}, setIntervalTask() {} };
     h.module.startRestaurantTimer(scheduler, () => true, () => {}, () => true, false);
-    assert.equal(h.network.networkEvents.listenerCount('taskInfoNotify'), 1);
-    h.auto.restaurant_interval_minutes = 60;
-    h.module.startRestaurantTimer(scheduler, () => true, () => {}, () => true, true);
+    assert.equal(h.network.networkEvents.listenerCount('taskInfoNotify'), 0);
+    assert.equal(h.network.networkEvents.listenerCount('activitiesChanged'), 0);
+    const before = h.module.nextRunAt();
+    h.network.networkEvents.emit('taskInfoNotify', {
+        growth_tasks: [{ is_unlocked: true, is_claimed: false, total_progress: 1, progress: 1 }],
+    }, { globalSceneId: 3 });
     h.network.networkEvents.emit('activitiesChanged');
-    const firstAt = h.module.nextRunAt();
-    assert.ok(firstAt >= 1001500 && firstAt <= 1002000);
-    h.network.networkEvents.emit('activitiesChanged');
-    assert.equal(h.module.nextRunAt(), firstAt);
-    t.mock.timers.tick(1500);
-    await h.module.runRestaurantTick(scheduler, () => true);
-    assert.deepEqual(h.views, ['opening']);
-    h.network.networkEvents.emit('activitiesChanged');
-    const trailingAt = h.module.nextRunAt();
-    assert.ok(Number.isFinite(trailingAt) && trailingAt > 1001500);
-    h.network.networkEvents.emit('activitiesChanged');
-    assert.equal(h.module.nextRunAt(), trailingAt);
-    h.auto.restaurant_auto_activity_claim = false;
-    t.mock.timers.tick(60000);
-    await h.module.runRestaurantTick(scheduler, () => true);
-    assert.equal(h.views.length, 1);
+    assert.equal(h.module.nextRunAt(), before);
+    assert.deepEqual(h.views, []);
 });
 
 test('recall refreshes study seats; a local skip does not start the host visit cooldown', async () => {
@@ -368,19 +357,18 @@ test('a fresh eligible recipe can start without hints; only one research starts 
     assert.deepEqual(h.report().pending, []);
 });
 
-test('failed combinations are not replayed; keep confirmed matches and bound retries even with stale snapshots', async () => {
+test('failed combinations are not replayed and more than five failures keep exploring new combinations', async () => {
     const h = recipeHarness();
     h.replies.trial = ({ ingredient_ids }) => ({
         matched: false,
         slots: ingredient_ids.map(id => ({ ingredient_id: id, match: id === 2 })),
     });
-    for (let i = 0; i < 5; i++) {
-        await h.run();
-        h.recipe.trialProgress.ingredientIds = h.routes.at(-1)[1].ingredient_ids;
-    }
-    assert.deepEqual(h.actions(), ['trial', 'trial', 'trial']);
-    assert.deepEqual(h.routes.map(([, request]) => request.ingredient_ids), [[1, 2, 3, 4], [2, 5, 6, 7], [2, 8, 9, 10]]);
-    assert.match(h.report().lastMessage, /没有新的试配组合/);
+    await h.run();
+    const trials = h.routes.filter(([route]) => route === 'trial').map(([, request]) => request.ingredient_ids)
+        .map(ids => JSON.stringify([...ids].sort((a, b) => a - b)));
+    assert.ok(trials.length > 5, `历史失败超过 5 次后仍应继续尝试新组合，实际 ${trials.length} 次`);
+    assert.equal(new Set(trials).size, trials.length, '失败组合不应被重复提交');
+    assert.ok(trials.length <= 30, '单轮试配次数应受 30 次上限约束');
 });
 
 test('a rejected previous recipe can use one authorized hint and then recheck the quote without paying twice', async () => {
@@ -392,14 +380,17 @@ test('a rejected previous recipe can use one authorized hint and then recheck th
     h.replies.trial = good;
     h.snapshot.bag.allItems.at(-1).count = 100;
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'trial', 'revealRecipe', 'trial']);
+    assert.equal(h.routes.filter(([route]) => route === 'revealRecipe').length, 1);
+    assert.equal(h.routes.at(-1)[0], 'trial');
+    assert.deepEqual(h.routes.at(-1)[1].ingredient_ids, [2, 6, 8, 9]);
     assert.equal(h.report().spent, 10);
     const firstDebit = h.ledgerWrites.find(w => w.spent === 10 && !w.pending.length);
     assert.deepEqual(firstDebit.trials[1902004].known, [2, 6, 8, 9]);
     h.snapshot.bag.allItems.at(-1).count = 1000;
     await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'trial', 'revealRecipe', 'trial', 'trial', 'research']);
-    assert.deepEqual(h.routes[3][1].ingredient_ids, [2, 6, 8, 9]);
+    assert.equal(h.routes.filter(([route]) => route === 'revealRecipe').length, 1);
+    assert.equal(h.routes.filter(([route]) => route === 'research').length, 1);
+    assert.equal(h.routes.at(-1)[0], 'research');
     assert.equal(h.report().spent, 130);
 });
 
@@ -419,13 +410,11 @@ test('no paid hints with a reserve, daily limit or disabled permission; no work 
     assert.match(h.report().lastMessage, /研发中/);
 });
 
-test('unaffordable recipes cannot monopolize the two trial slots', async () => {
+test('unaffordable recipes cannot monopolize the trial slots', async () => {
     const h = recipeHarness();
     h.snapshot.recipes.push({ ...h.recipe, recipeId: 1902003, level: 5 }, { ...h.recipe, recipeId: 1902002, level: 3 });
     h.replies.trial = ({ dish_id }) => ({ matched: true, research_cost: { id: 1034, count: dish_id === 1902002 ? 120 : 5000 } });
     h.replies.research.recipe.dish_id = 1902002;
-    await h.run();
-    assert.deepEqual(h.actions(), ['trial', 'trial']);
     await h.run();
     assert.deepEqual(h.actions(), ['trial', 'trial', 'trial', 'research']);
     assert.equal(h.routes.at(-1)[1].dish_id, 1902002);

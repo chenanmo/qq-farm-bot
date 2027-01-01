@@ -22,7 +22,9 @@ export function stopOnGatewayYield(cause: any): boolean {
     const { isGatewayYieldError } = require('../../utils/low-priority-gate');
     if (cause?.outcomeUnknown || String(cause?.message).includes('stage=pending') || !isGatewayYieldError(cause)) return false;
     const round = currentRound();
-    if (round && !round.reason) round.reason = '网关繁忙，餐厅自动化已让路';
+    if (round && !round.reason) round.reason = cause?.dropped === true || cause?.name === 'RequestDroppedError'
+        ? '重复请求已丢弃，餐厅自动化本轮跳过'
+        : '网关繁忙，餐厅自动化已让路';
     return true;
 }
 

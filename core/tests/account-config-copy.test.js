@@ -37,6 +37,7 @@ function seedSource() {
             ranch_strategy: 'preferred',
             ranch_coop_animal: 60001,
             restaurant_auto_enabled: true,
+            restaurant_auto_upgrade_facilities: true,
             restaurant_interval_min_minutes: 12,
             restaurant_interval_max_minutes: 24,
             restaurant_friend_gids: ['1001'],
@@ -75,6 +76,7 @@ test('buildConfigCopySnapshot splits scopes and keeps friend-ID settings optiona
 
     const restaurant = buildConfigCopySnapshot(source, { scopes: { restaurant: true } });
     assert.equal(restaurant.automation.restaurant_auto_enabled, true);
+    assert.equal(restaurant.automation.restaurant_auto_upgrade_facilities, true);
     assert.equal(restaurant.automation.restaurant_interval_min_minutes, 12);
     assert.equal(restaurant.automation.restaurant_friend_gids, undefined);
     assert.equal(restaurant.automation.restaurant_friend_blacklist, undefined);
