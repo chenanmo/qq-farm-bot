@@ -947,6 +947,7 @@ module.exports = {
     normalizeAutoAcceptHarvestStealHarvest,
     normalizeAutoAcceptHarvestStealSteal,
     normalizeAccountConfig,
+    normalizeAutomationValue,
     cloneAccountConfig,
     resolveAccountId,
     loadGlobalConfig,

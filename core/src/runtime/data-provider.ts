@@ -1,6 +1,7 @@
 export {};
 const { findAccountByRef, normalizeAccountRef, resolveAccountId: resolveAccountIdByList } = require('../services/account-resolver');
 const { getSchedulerRegistrySnapshot } = require('../services/scheduler');
+const { buildConfigCopySnapshot } = require('../models/store/account-config-copy');
 
 interface DataProviderOptions {
     workers: Record<string, any>;
@@ -59,6 +60,165 @@ function createDataProvider(options: DataProviderOptions) {
     function findAccountByAnyRef(accountRef: string): any {
         return findAccountByRef(getStoredAccountsList(), accountRef);
     }
+
+    async function applySnapshotAndNotify(accountId: string, snapshot: Record<string, any>) {
+        // One apply performs the only persistence for this save request.
+        store.applyConfigSnapshot(snapshot, { accountId });
+        const rev = nextConfigRevision();
+        const config = buildConfigSnapshotForAccount(accountId);
+        const { ui: _ui, ...savedConfig } = store.getConfigSnapshot(accountId);
+        const result: Record<string, any> = {
+            ...savedConfig,
+            strategy: savedConfig.plantingStrategy,
+            preferredSeed: savedConfig.preferredSeedId,
+            saved: true,
+            configRevision: rev,
+        };
+
+        const targetWorker = workers[accountId];
+        if (!targetWorker || targetWorker.stopping || targetWorker.terminalHandled) {
+            return {
+                ...result,
+                status: 'stopped',
+                stopped: true,
+                confirmed: false,
+                appliedRevision: null,
+            };
+        }
+
+        try {
+            const ack = await callWorkerApi(accountId, 'applyRuntimeConfigSnapshot', config);
+            const appliedRevision = Number(ack && ack.appliedRevision);
+            if (!Number.isFinite(appliedRevision) || appliedRevision < rev) {
+                const error: any = new Error(`Worker applied revision ${appliedRevision || 0}, expected at least ${rev}`);
+                error.code = 'CONFIG_ACK_REVISION_MISMATCH';
+                throw error;
+            }
+            return {
+                ...result,
+                status: 'confirmed',
+                stopped: false,
+                confirmed: true,
+                appliedRevision,
+            };
+        } catch (e: any) {
+            const message = String(e?.message || e || 'Worker configuration ACK failed');
+            const code = e?.code || (message === 'API Timeout' ? 'CONFIG_ACK_TIMEOUT' : 'CONFIG_ACK_FAILED');
+            return {
+                ...result,
+                status: 'unconfirmed',
+                stopped: false,
+                confirmed: false,
+                unconfirmed: true,
+                appliedRevision: null,
+                confirmationError: {
+                    code: String(code),
+                    message,
+                },
+            };
+        }
+    }
+
+    const saveSettings = async (accountRef: string, payload: any) => {
+            const accountId = resolveAccountRefId(accountRef);
+            if (!accountId) {
+                throw new Error('Missing x-account-id');
+            }
+            const body = (payload && typeof payload === 'object') ? payload : {};
+            const snapshot: Record<string, any> = {};
+            const copyIfPresent = (sourceKey: string, targetKey: string = sourceKey): void => {
+                if (Object.hasOwn(body, sourceKey)) {
+                    snapshot[targetKey] = body[sourceKey];
+                }
+            };
+
+            copyIfPresent('plantingStrategy');
+            if (!Object.hasOwn(snapshot, 'plantingStrategy')) copyIfPresent('strategy', 'plantingStrategy');
+            copyIfPresent('preferredSeedId');
+            if (!Object.hasOwn(snapshot, 'preferredSeedId')) copyIfPresent('seedId', 'preferredSeedId');
+            for (const key of [
+                'automation',
+                'intervals',
+                'friendQuietHours',
+                'stealDelaySeconds',
+                'plantOrderRandom',
+                'plantDelaySeconds',
+                'plantIntervalSeconds',
+                'fertilizerBuyOrganicCount',
+                'fertilizerBuyOrganicThresholdHours',
+                'fertilizerBuyNormalCount',
+                'fertilizerBuyNormalThresholdHours',
+                'fertilizerBuyCheckIntervalMinutes',
+                'emailClaimHour',
+                'bagSeedPriority',
+                'bagSeedMultiLandReservationEnabled',
+                'bagSeedLandTypes',
+                'bagSeedDefaultLandTypes',
+                'bagSeedFallbackStrategy',
+                'friendBadTargets',
+                'autoAcceptFriendMinLevel',
+                'autoAcceptRequireOwnLevel',
+                'autoAcceptHarvestStealEnabled',
+                'autoAcceptHarvestStealHarvest',
+                'autoAcceptHarvestStealSteal',
+            ]) {
+                copyIfPresent(key);
+            }
+
+        return applySnapshotAndNotify(accountId, snapshot);
+    };
+
+    const copySettings = async (sourceAccountRef: string, payload: any) => {
+        const sourceId = resolveAccountRefId(sourceAccountRef);
+        if (!sourceId || !findAccountByAnyRef(sourceId)) {
+            throw Error('源账号不存在');
+        }
+        const body = (payload && typeof payload === 'object') ? payload : {};
+        const rawTargets = Array.isArray(body.targetAccountIds)
+            ? body.targetAccountIds
+            : (body.targetAccountId ? [body.targetAccountId] : []);
+        const targetIds = [...new Set<string>(rawTargets
+            .map((ref: any) => resolveAccountRefId(String(ref ?? '')))
+            .filter((id: string) => id && id !== sourceId && !!findAccountByAnyRef(id)))];
+        if (!targetIds.length) {
+            throw Error('请选择要复制到的目标账号');
+        }
+        const scopes = {
+            farm: body.scopes?.farm === true,
+            ranch: body.scopes?.ranch === true,
+            restaurant: body.scopes?.restaurant === true,
+        };
+        if (!scopes.farm && !scopes.ranch && !scopes.restaurant) {
+            throw Error('请至少选择一个配置范围');
+        }
+        const includeFriendIds = body.includeFriendIds === true;
+        const source = store.getConfigSnapshot(sourceId);
+        const snapshot = buildConfigCopySnapshot(source, { scopes, includeFriendIds });
+        if (Object.keys(snapshot).length === 0) {
+            throw Error('所选范围没有可复制的配置');
+        }
+        const results: any[] = [];
+        for (const accountId of targetIds) {
+            const saved: any = await applySnapshotAndNotify(accountId, snapshot);
+            results.push({
+                accountId,
+                saved: !!saved.saved,
+                status: saved.status,
+                confirmed: !!saved.confirmed,
+                unconfirmed: !!saved.unconfirmed,
+                appliedRevision: saved.appliedRevision ?? null,
+                error: saved.confirmationError?.message || '',
+            });
+        }
+        return {
+            sourceAccountId: sourceId,
+            targetAccountIds: targetIds,
+            scopes,
+            includeFriendIds,
+            results,
+            confirmedCount: results.filter(row => row.confirmed).length,
+        };
+    };
 
     return {
         resolveAccountId: (accountRef: string) => resolveAccountRefId(accountRef),
@@ -430,108 +590,8 @@ function createDataProvider(options: DataProviderOptions) {
         doAnalytics: (accountRef: string, sortBy: string) => callWorkerApi(resolveAccountRefId(accountRef), 'getAnalytics', sortBy),
         buyFertilizer: (accountRef: string, type: string, count: number) => callWorkerApi(resolveAccountRefId(accountRef), 'buyFertilizer', type, count, true),
         checkAndBuyFertilizer: (accountRef: string, options: any) => callWorkerApi(resolveAccountRefId(accountRef), 'checkAndBuyFertilizer', options, true),
-        saveSettings: async (accountRef: string, payload: any) => {
-            const accountId = resolveAccountRefId(accountRef);
-            if (!accountId) {
-                throw new Error('Missing x-account-id');
-            }
-            const body = (payload && typeof payload === 'object') ? payload : {};
-            const snapshot: Record<string, any> = {};
-            const copyIfPresent = (sourceKey: string, targetKey: string = sourceKey): void => {
-                if (Object.hasOwn(body, sourceKey)) {
-                    snapshot[targetKey] = body[sourceKey];
-                }
-            };
-
-            copyIfPresent('plantingStrategy');
-            if (!Object.hasOwn(snapshot, 'plantingStrategy')) copyIfPresent('strategy', 'plantingStrategy');
-            copyIfPresent('preferredSeedId');
-            if (!Object.hasOwn(snapshot, 'preferredSeedId')) copyIfPresent('seedId', 'preferredSeedId');
-            for (const key of [
-                'automation',
-                'intervals',
-                'friendQuietHours',
-                'stealDelaySeconds',
-                'plantOrderRandom',
-                'plantDelaySeconds',
-                'plantIntervalSeconds',
-                'fertilizerBuyOrganicCount',
-                'fertilizerBuyOrganicThresholdHours',
-                'fertilizerBuyNormalCount',
-                'fertilizerBuyNormalThresholdHours',
-                'fertilizerBuyCheckIntervalMinutes',
-                'emailClaimHour',
-                'bagSeedPriority',
-                'bagSeedMultiLandReservationEnabled',
-                'bagSeedLandTypes',
-                'bagSeedDefaultLandTypes',
-                'bagSeedFallbackStrategy',
-                'friendBadTargets',
-                'autoAcceptFriendMinLevel',
-                'autoAcceptRequireOwnLevel',
-                'autoAcceptHarvestStealEnabled',
-                'autoAcceptHarvestStealHarvest',
-                'autoAcceptHarvestStealSteal',
-            ]) {
-                copyIfPresent(key);
-            }
-
-            // One apply performs the only persistence for this save request.
-            store.applyConfigSnapshot(snapshot, { accountId });
-            const rev = nextConfigRevision();
-            const config = buildConfigSnapshotForAccount(accountId);
-            const { ui: _ui, ...savedConfig } = store.getConfigSnapshot(accountId);
-            const result: Record<string, any> = {
-                ...savedConfig,
-                strategy: savedConfig.plantingStrategy,
-                preferredSeed: savedConfig.preferredSeedId,
-                saved: true,
-                configRevision: rev,
-            };
-
-            const targetWorker = workers[accountId];
-            if (!targetWorker || targetWorker.stopping || targetWorker.terminalHandled) {
-                return {
-                    ...result,
-                    status: 'stopped',
-                    stopped: true,
-                    confirmed: false,
-                    appliedRevision: null,
-                };
-            }
-
-            try {
-                const ack = await callWorkerApi(accountId, 'applyRuntimeConfigSnapshot', config);
-                const appliedRevision = Number(ack && ack.appliedRevision);
-                if (!Number.isFinite(appliedRevision) || appliedRevision < rev) {
-                    const error: any = new Error(`Worker applied revision ${appliedRevision || 0}, expected at least ${rev}`);
-                    error.code = 'CONFIG_ACK_REVISION_MISMATCH';
-                    throw error;
-                }
-                return {
-                    ...result,
-                    status: 'confirmed',
-                    stopped: false,
-                    confirmed: true,
-                    appliedRevision,
-                };
-            } catch (e: any) {
-                const message = String(e?.message || e || 'Worker configuration ACK failed');
-                const code = e?.code || (message === 'API Timeout' ? 'CONFIG_ACK_TIMEOUT' : 'CONFIG_ACK_FAILED');
-                return {
-                    ...result,
-                    status: 'unconfirmed',
-                    stopped: false,
-                    confirmed: false,
-                    unconfirmed: true,
-                    appliedRevision: null,
-                    confirmationError: {
-                        code: String(code),
-                        message,
-                    },
-                };
-            }
-        },
+        saveSettings,
+        copySettings,
 
         setUITheme: async (theme: string) => {
             const snapshot = store.setUITheme(theme);

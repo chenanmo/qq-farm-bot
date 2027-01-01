@@ -3,6 +3,7 @@ import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import api, { getApiErrorMessage } from '@/api'
 import AutomationSettingsForm from '@/components/settings/AutomationSettingsForm.vue'
+import ConfigCopyPanel from '@/components/settings/ConfigCopyPanel.vue'
 import BaseButton from '@/components/ui/BaseButton.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import { useAccountStore } from '@/stores/account'
@@ -156,6 +157,7 @@ async function save() {
         重新读取策略
       </BaseButton>
       <template v-else>
+        <ConfigCopyPanel :default-scopes="{ ranch: true }" @copied="syncFromStore" />
         <AutomationSettingsForm
           v-model="model"
           in-ranch

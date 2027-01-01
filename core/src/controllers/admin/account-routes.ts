@@ -285,6 +285,67 @@ function mountAccountRoutes(app: Application, ctx: AdminContext): void {
         }
     });
 
+    // API: 复制配置到其他账号（按农场/牧场/餐厅范围，可选是否复制固定好友 ID 设置）
+    app.post('/api/settings/copy', async (req: Request, res: Response) => {
+        try {
+            const body = (req.body && typeof req.body === 'object') ? req.body : {};
+            const accounts = getAccountList(ctx);
+            const sourceRaw = body.sourceAccountId ?? body.sourceId ?? '';
+            const sourceId = resolveAccId(ctx, sourceRaw);
+            const sourceAccount = accounts.find((account: any) => String(account.id) === sourceId);
+            if (!sourceRaw || !sourceAccount) {
+                return res.status(400).json({ ok: false, error: '请选择有效的源账号' });
+            }
+            const rawTargets = Array.isArray(body.targetAccountIds) ? body.targetAccountIds : [];
+            if (!rawTargets.length) {
+                return res.status(400).json({ ok: false, error: '请选择要复制到的目标账号' });
+            }
+            const targetIds: string[] = [];
+            for (const raw of rawTargets) {
+                const resolved = resolveAccId(ctx, raw);
+                const target = accounts.find((account: any) => String(account.id) === resolved);
+                if (!target) {
+                    return res.status(400).json({ ok: false, error: `目标账号不存在: ${String(raw)}` });
+                }
+                if (resolved !== sourceId && !targetIds.includes(resolved)) targetIds.push(resolved);
+            }
+            if (!targetIds.length) {
+                return res.status(400).json({ ok: false, error: '请选择除源账号外的目标账号' });
+            }
+            const scopes = {
+                farm: body.scopes?.farm === true,
+                ranch: body.scopes?.ranch === true,
+                restaurant: body.scopes?.restaurant === true,
+            };
+            if (!scopes.farm && !scopes.ranch && !scopes.restaurant) {
+                return res.status(400).json({ ok: false, error: '请至少选择一个配置范围' });
+            }
+            if (!ctx.provider || typeof ctx.provider.copySettings !== 'function') {
+                return res.status(500).json({ ok: false, error: '当前后端不支持配置复制' });
+            }
+            const includeFriendIds = body.includeFriendIds === true;
+            const data = await ctx.provider.copySettings(sourceId, {
+                targetAccountIds: targetIds,
+                scopes,
+                includeFriendIds,
+            });
+            const sourceName = sourceAccount.name || sourceAccount.id;
+            for (const row of data?.results || []) {
+                const target = accounts.find((account: any) => String(account.id) === String(row.accountId));
+                const targetName = target?.name || row.accountId;
+                ctx.provider.addAccountLog?.(
+                    'copy_config',
+                    `复制账号配置: ${sourceName} → ${targetName}${row.confirmed ? '' : '（运行进程未确认）'}`,
+                    String(row.accountId || ''),
+                    targetName,
+                );
+            }
+            res.json({ ok: true, data });
+        } catch (e: any) {
+            handleApiError(res, e);
+        }
+    });
+
     // API: 设置面板主题
     app.post('/api/settings/theme', async (req: Request, res: Response) => {
         try {

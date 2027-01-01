@@ -3,6 +3,7 @@ import { NCheckbox, NCheckboxGroup } from 'naive-ui/es/checkbox'
 import { storeToRefs } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import api, { getApiErrorMessage } from '@/api'
+import ConfigCopyPanel from '@/components/settings/ConfigCopyPanel.vue'
 import DecorSuggestions from '@/components/restaurant/DecorSuggestions.vue'
 import RestaurantDishPolicy from '@/components/restaurant/RestaurantDishPolicy.vue'
 import RestaurantGuardPanel from '@/components/restaurant/RestaurantGuardPanel.vue'
@@ -374,6 +375,7 @@ async function manualAction(action: string) {
       重新读取策略
     </BaseButton>
     <template v-else>
+      <ConfigCopyPanel :default-scopes="{ restaurant: true }" @copied="syncFromStore" />
       <SettingsSection
         id="restaurant-strategy"
         title="餐厅策略设置"
