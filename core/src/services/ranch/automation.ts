@@ -9,7 +9,7 @@ const { RANCH_SWITCH_KEYS, RANCH_MARKET_SWITCH_KEYS, RANCH_MARKET_SWITCH_BY_CURR
 const { getAutomation, getRanchFriendBlacklist } = require('../../models/store');
 const { inScene, isUnlocked } = require('./transport');
 const { loadRaw, loadBag, isPendingShed, shedAwaitingActivation, snapshot, inventory, catalog, market, readMarketRotation, balance } = require('./state');
-const { cubMap, animalMap, quantity, canMap } = require('./model');
+const { cubMap, animalMap, quantity, canMap, mutationMap } = require('./model');
 const { prepareAction, operate } = require('./actions');
 const { getServerTimeSec, log, randomDelay } = require('../../utils/utils');
 const { getShopGoodsById } = require('../../config/gameConfig');
@@ -199,18 +199,24 @@ function getRoutineState(): any {
     };
 }
 
-function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: number, bookTargetAnimalId?: number | null): any {
-    if (settings.ranch_strategy === 'book_priority' && bookTargetAnimalId) {
-        const target = goods.find(good => good.available && good.animal?.enable_flag
-            && good.animal.id === bookTargetAnimalId && good.animal.husbandry_type === (kind === 1 ? '窝' : '棚')
-            && good.price.id === 1007 && BigInt(good.price.count) > 0n);
-        return target || undefined;
+function selectAnimal(goods: any[], settings: RanchAutomationConfig, kind: number, bookTargetAnimalId?: number | number[] | null): any {
+    const housing = kind === 1 ? '窝' : '棚';
+    const bookTargets = Array.isArray(bookTargetAnimalId) ? bookTargetAnimalId : (bookTargetAnimalId ? [bookTargetAnimalId] : []);
+    if (settings.ranch_strategy === 'book_priority' && bookTargets.length) {
+        // 按图鉴顺序找第一个当前商店可购买的未解锁巨无霸目标；等级未解锁的目标自动往后找。
+        for (const targetId of bookTargets) {
+            const target = goods.find(good => good.available && good.animal?.enable_flag
+                && good.animal.id === targetId && good.animal.husbandry_type === housing
+                && good.price.id === 1007 && BigInt(good.price.count) > 0n);
+            if (target) return target;
+        }
     }
     const strategy = settings.ranch_strategy === 'bag_priority' ? settings.ranch_bag_fallback
         : settings.ranch_strategy === 'book_priority' ? 'level' : settings.ranch_strategy;
     const preferred = kind === 1 ? settings.ranch_coop_animal : settings.ranch_shed_animal;
     const candidates = goods.filter(good => good.available && good.animal?.enable_flag
-        && good.animal.husbandry_type === (kind === 1 ? '窝' : '棚') && good.price.id === 1007 && BigInt(good.price.count) > 0n);
+        && good.animal.husbandry_type === housing && good.price.id === 1007 && BigInt(good.price.count) > 0n
+        && (settings.ranch_strategy !== 'book_priority' || mutationMap.has(Number(good.animal.id))));
     if (strategy === 'preferred') return candidates.find(good => good.animal.id === preferred);
     const level = (good: any) => Number(getShopGoodsById(Number(good.id))?.conds?.match(/:(\d+)$/)?.[1] || good.requiredLevel || 0);
     return candidates.sort((a, b) => level(b) - level(a) || b.animal.id - a.animal.id)[0];
@@ -524,31 +530,35 @@ async function runInner(options: RunOptions = {}): Promise<void> {
 
             if (enabled('ranch_buy')) {
                 const bagFirst = auto.ranch_strategy === 'bag_priority';
-                // 图鉴优先：窝、棚各自按图鉴顺序盯第一只 giant 未解锁的动物同时养；某一类全部解完后该类退回等级策略。
+                // 图鉴优先：窝、棚各自按图鉴顺序盯未解锁巨无霸目标同时养；目标当前等级买不到时顺延下一个，全部不可用时退回等级策略。
                 const bookPriority = auto.ranch_strategy === 'book_priority';
-                const bookTargets: Record<number, number | null> = {};
+                const bookTargets: Record<number, number[]> = {};
                 if (bookPriority) {
                     const book = require('./book');
-                    bookTargets[1] = await book.getBookTargetAnimalId('窝');
-                    bookTargets[2] = await book.getBookTargetAnimalId('棚');
+                    bookTargets[1] = await book.getBookTargetAnimalIds('窝');
+                    bookTargets[2] = await book.getBookTargetAnimalIds('棚');
                 }
-                const bookTargetFor = (pen: any): number | null => {
-                    if (!bookPriority) return null;
-                    return bookTargets[Number(pen.ranch?.husbandry_type) === 1 ? 1 : 2] ?? null;
+                const bookTargetsFor = (pen: any): number[] => {
+                    if (!bookPriority) return [];
+                    return bookTargets[Number(pen.ranch?.husbandry_type) === 1 ? 1 : 2] ?? [];
                 };
                 const pens: any[] = raw.cells.facilities.filter((f: any) => f.state === 1 && f.ranch?.animal_count < f.ranch?.capacity);
                 const vacancies = (id: string) => {
                     const ranch = raw.cells.facilities.find((f: any) => quantity(f.instance_id) === id)?.ranch;
                     return ranch ? Math.max(0, ranch.capacity - ranch.animal_count) : 0;
                 };
-                async function placeCubs(pen: any, animalId?: number): Promise<boolean> {
+                async function placeCubs(pen: any, animalIds?: number | number[]): Promise<boolean> {
                     const ranchId = quantity(pen.instance_id);
                     const isCoop = pen.ranch.husbandry_type === 1;
                     const ordered = isCoop ? auto.ranch_coop_cub_priority : auto.ranch_shed_cub_priority;
                     const ranks = new Map(ordered.map((id, index) => [id, index]));
+                    const targetIds = animalIds === undefined ? null : (Array.isArray(animalIds) ? animalIds : [animalIds]);
+                    const targetRanks = new Map((targetIds || []).map((id, index) => [id, index]));
                     const stock = inventory(raw).filter((item: any) => !item.locked && item.animalId && BigInt(item.count) > 0n
-                        && cubMap.get(item.id).husbandry_type === (isCoop ? '窝' : '棚') && (bagFirst || item.animalId === animalId));
+                        && cubMap.get(item.id).husbandry_type === (isCoop ? '窝' : '棚')
+                        && (bagFirst || !targetIds || targetIds.includes(item.animalId)));
                     stock.sort((a: any, b: any) => (bagFirst ? (ranks.get(a.id) ?? ordered.length) - (ranks.get(b.id) ?? ordered.length) : 0)
+                        || (!bagFirst && targetIds ? (targetRanks.get(a.animalId) ?? targetIds.length) - (targetRanks.get(b.animalId) ?? targetIds.length) : 0)
                         || b.animalId - a.animalId || a.id - b.id);
                     for (const item of stock) {
                         const room = BigInt(vacancies(ranchId));
@@ -564,18 +574,18 @@ async function runInner(options: RunOptions = {}): Promise<void> {
                 // 续跑也按最新空位放养。先处理两种设施的背包库存，之后才读取购买备选。
                 const purchasePens = [];
                 for (const pen of pens) {
-                    const bookTarget = bookTargetFor(pen);
-                    const placed = bookTarget ? await placeCubs(pen, bookTarget) : (!bagFirst || await placeCubs(pen));
+                    const bookTargetIds = bookTargetsFor(pen);
+                    const placed = bookTargetIds.length ? await placeCubs(pen, bookTargetIds) : (!bagFirst || await placeCubs(pen));
                     if (placed && vacancies(quantity(pen.instance_id)) > 0) purchasePens.push(pen);
                 }
                 if (purchasePens.length) await phase('buy', async () => {
                     checkpoint();
                     const shop = await catalog(raw, 5);
                     for (const pen of purchasePens) {
-                        const bookTarget = bookTargetFor(pen);
-                        const selected = selectAnimal(shop.goods, auto, pen.ranch.husbandry_type, bookTarget);
+                        const bookTargetIds = bookTargetsFor(pen);
+                        const selected = selectAnimal(shop.goods, auto, pen.ranch.husbandry_type, bookTargetIds);
                         if (!selected) continue;
-                        if (bookTarget ? !await placeCubs(pen, selected.animal.id) : (!bagFirst && !await placeCubs(pen, selected.animal.id))) continue;
+                        if (bookTargetIds.length ? !await placeCubs(pen, selected.animal.id) : (!bagFirst && !await placeCubs(pen, selected.animal.id))) continue;
                         const id = quantity(pen.instance_id);
                         const count = affordable(selected, Math.min(vacancies(id), selected.maxCount, selected.remaining ?? Infinity));
                         if (count > 0) await act('ranch_buy', 'buy', { shopId: 5, goodsId: selected.id, count, autoPlace: true }, 1007, `${id}:${available(1007)}`);
